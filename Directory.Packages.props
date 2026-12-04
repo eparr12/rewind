@@ -20,7 +20,7 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
     <PackageVersion Include="NAudio" Version="3.3.0" />
     <PackageVersion Include="Serilog.Extensions.Hosting" Version="10.0.0" />
-    <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />
     <PackageVersion Include="System.Management" Version="10.0.15" />
     <!-- Tests -->
     <PackageVersion Include="bunit" Version="2.15.2" />
