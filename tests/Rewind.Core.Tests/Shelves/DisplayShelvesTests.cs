@@ -1490,8 +1490,8 @@ public sealed class DisplayShelvesTests
         Assert.Equal([new MovieShelfRow(halloweenId, "Halloween", Halloween, HasTheMovie: true)], answer);
     }
 
-    // NET-7: each of Ask the Clerk's calls hands its token on to its first read, tonight's night or the movie, so a
-    // screen that closes stops it before it sends the database anything. EF Core logs each command it sends, and logs
+    // NET-7: each of the calls for Ask the Clerk hands its token on to its first read, tonight's night or the movie, so
+    // a screen that closes stops it before it sends the database anything. EF Core logs each command it sends, and logs
     // none here.
     [Theory]
     [InlineData("tonight")]
@@ -1710,13 +1710,15 @@ public sealed class DisplayShelvesTests
     // The movies a search of the shelf finds, by Id, as Ask the Clerk's search finds them.
     private static async Task<List<int>> FoundOnAsync(TempRewind rewind, int shelfId, CancellationToken cancellationToken)
     {
-        var search = new CatalogSearch(rewind.DbFactory, new Posters(Options.Create(rewind.Paths), NullLogger<Posters>.Instance), rewind.Time);
+        var posters = new Posters(Options.Create(rewind.Paths), NullLogger<Posters>.Instance);
+        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), posters, rewind.Time);
         var found = await search.SearchAsync(null, null, null, null, shelfId, cancellationToken);
         return [.. found.Hits.Select(hit => hit.MovieId)];
     }
 
-    // One of Ask the Clerk's calls, about a movie that sits on the Halloween shelf. Putting it there asks for the shelf
-    // it sits on already, so it saves nothing.
+    // One of the calls for Ask the Clerk, about a movie that sits on the Halloween shelf: tonight's shelves, which the
+    // catalog search asks for on its behalf, or one of its own two. Putting the movie there asks for the shelf it sits
+    // on already, so it saves nothing.
     private static Task AskAsync(DisplayShelves shelves, string call, int movieId, int halloweenId, CancellationToken cancellationToken) =>
         call switch
         {

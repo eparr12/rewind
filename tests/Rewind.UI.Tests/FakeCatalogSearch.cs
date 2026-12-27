@@ -11,14 +11,14 @@ internal sealed class FakeCatalogSearch : ICatalogSearch
 {
     private readonly List<(string? Text, string? Genre, string? Year, string? Rating, int? ShelfId)> _searches = [];
 
-    /// <summary>What every read of the genres answers. No genres until a test says otherwise.</summary>
-    public Task<IReadOnlyList<string>> Genres { get; set; } = Task.FromResult<IReadOnlyList<string>>([]);
+    /// <summary>What every read of the choices answers. No genres and no shelves until a test says otherwise.</summary>
+    public Task<SearchChoices> Choices { get; set; } = Task.FromResult(new SearchChoices([], []));
 
     /// <summary>What every search answers. Nothing found until a test says otherwise.</summary>
     public Task<SearchResult> Search { get; set; } = Task.FromResult(new SearchResult(SearchStatus.Searched, [], MoreMatched: false));
 
-    /// <summary>How many times the genres were read.</summary>
-    public int GenreReads { get; private set; }
+    /// <summary>How many times the choices were read.</summary>
+    public int ChoicesReads { get; private set; }
 
     /// <summary>Each search the screen asked for, oldest first.</summary>
     public IReadOnlyList<(string? Text, string? Genre, string? Year, string? Rating, int? ShelfId)> Searches => _searches;
@@ -26,11 +26,11 @@ internal sealed class FakeCatalogSearch : ICatalogSearch
     /// <summary>The token the last call was given.</summary>
     public CancellationToken LastToken { get; private set; }
 
-    public Task<IReadOnlyList<string>> GenresAsync(CancellationToken cancellationToken)
+    public Task<SearchChoices> ChoicesAsync(CancellationToken cancellationToken)
     {
         LastToken = cancellationToken;
-        GenreReads++;
-        return Genres;
+        ChoicesReads++;
+        return Choices;
     }
 
     public Task<SearchResult> SearchAsync(

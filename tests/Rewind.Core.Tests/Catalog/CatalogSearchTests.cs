@@ -6,7 +6,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Rewind.Core.Catalog;
 using Rewind.Core.Data;
+using Rewind.Core.Members;
 using Rewind.Core.Metadata;
+using Rewind.Core.MovieNights;
 using Rewind.Core.Shelves;
 
 namespace Rewind.Core.Tests.Catalog;
@@ -703,7 +705,7 @@ public sealed class CatalogSearchTests
     // Only a listed movie's genres. True Lies is out tonight, so it's listed, but Tombstone's only case is retired,
     // Rocky is in no case, and no movie is a comedy. Halloween and Jaws are both horror, which is listed once.
     [Fact]
-    public async Task GenresAsync_Collection_ListsEachListedMoviesGenresOnce()
+    public async Task ChoicesAsync_Collection_ListsEachListedMoviesGenresOnce()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
@@ -731,15 +733,15 @@ public sealed class CatalogSearchTests
                 Movies = { new Movie { Title = "Tombstone", Year = 1993, Genres = { new Genre { TmdbId = 37, Name = "Western" } } } },
             });
 
-        var genres = await SearchFor(rewind).GenresAsync(ct);
+        var choices = await SearchFor(rewind).ChoicesAsync(ct);
 
-        Assert.Equal(["Action", "Horror", "Thriller"], genres);
+        Assert.Equal(["Action", "Horror", "Thriller"], choices.Genres);
     }
 
     // Saved in the reverse of their order, so their Ids run against it. By character code, TV Movie would come before
     // Thriller.
     [Fact]
-    public async Task GenresAsync_SeveralGenres_ListsThemAToZ()
+    public async Task ChoicesAsync_SeveralGenres_ListsThemAToZ()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
@@ -752,15 +754,15 @@ public sealed class CatalogSearchTests
         jaws.Genres.Add(new Genre { TmdbId = 28, Name = "Action" });
         await AddInOrderAsync(rewind, ct, [.. jaws.Genres, new Case { StoreLabel = "RV-00001", Movies = { jaws } }]);
 
-        var genres = await SearchFor(rewind).GenresAsync(ct);
+        var choices = await SearchFor(rewind).ChoicesAsync(ct);
 
-        Assert.Equal(["Action", "Horror", "Science Fiction", "Thriller", "TV Movie"], genres);
+        Assert.Equal(["Action", "Horror", "Science Fiction", "Thriller", "TV Movie"], choices.Genres);
     }
 
     // Only their TMDB IDs are unique, so two genres can have one name but for its letter case. Saved in the reverse of
     // their order by character code, so their Ids run against it.
     [Fact]
-    public async Task GenresAsync_NamesThatDifferOnlyInLetterCase_ListsThemByCharacterCode()
+    public async Task ChoicesAsync_GenresThatDifferOnlyInLetterCase_ListsThemByCharacterCode()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
@@ -772,39 +774,94 @@ public sealed class CatalogSearchTests
         jaws.Genres.Add(capital);
         await AddInOrderAsync(rewind, ct, lowerCase, capital, new Case { StoreLabel = "RV-00001", Movies = { jaws } });
 
-        var genres = await SearchFor(rewind).GenresAsync(ct);
+        var choices = await SearchFor(rewind).ChoicesAsync(ct);
 
-        Assert.Equal(["Horror", "horror"], genres);
+        Assert.Equal(["Horror", "horror"], choices.Genres);
     }
 
-    // NET-7.
+    // The shelves are the ones ListTonightsAsync gives, in its order: the seasonal shelves in season on TempRewind's
+    // October 23, by name, so not Christmas, then the members' Staff Picks. Saved in the reverse of that order, so their
+    // Ids run against it, and a sort of the names alone would mix the two kinds.
     [Fact]
-    public async Task GenresAsync_Cancelled_Throws()
+    public async Task ChoicesAsync_SeveralShelves_GivesTonightsInTheirOrder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Shelf { Member = new Member { Name = "Mom", CardBarcode = "MEM-002" } },
+            new Shelf { Member = new Member { Name = "Dad", CardBarcode = "MEM-001" } },
+            new Shelf { Name = "Spooky Season", FromMonth = 10, FromDay = 1, ToMonth = 11, ToDay = 2 },
+            new Shelf { Name = "Halloween", FromMonth = 10, FromDay = 1, ToMonth = 10, ToDay = 31 },
+            new Shelf { Name = "Christmas", FromMonth = 12, FromDay = 1, ToMonth = 12, ToDay = 25 });
+
+        var choices = await SearchFor(rewind).ChoicesAsync(ct);
+
+        Assert.Equal(["Halloween", "Spooky Season", "Dad's Staff Picks", "Mom's Staff Picks"], choices.Shelves.Select(shelf => shelf.Name));
+        Assert.Equal(await ShelvesFor(rewind, rewind.DbFactory).ListTonightsAsync(ct), choices.Shelves);
+    }
+
+    // NET-7: the call hands its token on to its first read, the genres', so a screen that closes stops it before it sends
+    // the database anything. The shelves' read would throw too, but by then the genres would have been read. EF Core logs
+    // each command it sends, and logs none here.
+    [Fact]
+    public async Task ChoicesAsync_Cancelled_ThrowsBeforeAskingTheDatabase()
     {
         await using var rewind = new TempRewind();
         await rewind.StartAsync(TestContext.Current.CancellationToken);
+        var log = new ListLoggerProvider();
+        using var logged = new LoggedContexts(rewind, log);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind).GenresAsync(cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, logged).ChoicesAsync(cancelled.Token));
+
+        Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
+        Assert.DoesNotContain(log.Entries, entry => entry.Message.StartsWith("Executed DbCommand", StringComparison.Ordinal));
     }
 
-    // As for the search: each EF Core warning throws here, in contexts that compile the read afresh.
+    // NET-7: tonight's shelves hear the token too, so a screen that closes once the genres are in still stops the call.
     [Fact]
-    public async Task GenresAsync_Collection_TripsNoEfCoreWarning()
+    public async Task ChoicesAsync_CancelledOnceTheGenresAreIn_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var cancelAfterTheGenres = rewind.ContextsWith(new CancelAfterTheRead(cancel));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, cancelAfterTheGenres).ChoicesAsync(cancel.Token));
+
+        Assert.True(cancel.IsCancellationRequested); // the interceptor fired
+    }
+
+    // As for the search: each EF Core warning throws here, in contexts that compile the genres' read and the shelves'
+    // afresh.
+    [Fact]
+    public async Task ChoicesAsync_Collection_TripsNoEfCoreWarning()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         await AddHalloweenNightAsync(rewind, ct);
 
-        var failure = await Record.ExceptionAsync(() => SearchFor(rewind, EveryWarningThrows(rewind)).GenresAsync(ct));
+        var failure = await Record.ExceptionAsync(() => SearchFor(rewind, EveryWarningThrows(rewind)).ChoicesAsync(ct));
 
         Assert.Null(failure);
     }
 
-    private static CatalogSearch SearchFor(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<Posters>? postersLog = null) =>
-        new(dbFactory ?? rewind.DbFactory, new Posters(Options.Create(rewind.Paths), postersLog ?? NullLogger<Posters>.Instance), rewind.Time);
+    // The shelves read the same contexts as the search, so what a test gives those, such as a log, covers both.
+    private static CatalogSearch SearchFor(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<Posters>? postersLog = null)
+    {
+        var contexts = dbFactory ?? rewind.DbFactory;
+        var posters = new Posters(Options.Create(rewind.Paths), postersLog ?? NullLogger<Posters>.Instance);
+        return new(contexts, ShelvesFor(rewind, contexts), posters, rewind.Time);
+    }
+
+    private static DisplayShelves ShelvesFor(TempRewind rewind, IDbContextFactory<RewindDb> contexts) =>
+        new(contexts, new BusinessDays(contexts, rewind.Time, NullLogger<BusinessDays>.Instance), rewind.Time, NullLogger<DisplayShelves>.Instance);
 
     // A new one for each test, so each database gets rows of its own.
     private static Movie Halloween() => new()
