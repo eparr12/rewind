@@ -1711,7 +1711,7 @@ public sealed class DisplayShelvesTests
     private static async Task<List<int>> FoundOnAsync(TempRewind rewind, int shelfId, CancellationToken cancellationToken)
     {
         var posters = new Posters(Options.Create(rewind.Paths), NullLogger<Posters>.Instance);
-        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), posters, rewind.Time);
+        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), posters, rewind.Time, rewind.Random);
         var found = await search.SearchAsync(null, null, null, null, shelfId, cancellationToken);
         return [.. found.Hits.Select(hit => hit.MovieId)];
     }

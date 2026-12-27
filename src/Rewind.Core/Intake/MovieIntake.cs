@@ -20,10 +20,6 @@ public sealed partial class MovieIntake(
     TimeProvider time,
     ILogger<MovieIntake> logger) : IMovieIntake
 {
-    // The longest runtime a movie typed in by hand can have: ten hours, longer than any movie on a
-    // DVD, so a slip such as 1100 for 110 is caught.
-    private const int MaxRuntimeMinutes = 600;
-
     // The sizes a movie's poster is saved at: the register's screens and the phone catalog's.
     private static readonly PosterSize[] SavedSizes = [PosterSize.Register, PosterSize.Thumb];
 
@@ -79,13 +75,12 @@ public sealed partial class MovieIntake(
             return new HandEntry(HandEntryStatus.NotAYear, null);
         }
 
-        if (!TypedNumbers.TryReadWholeNumber(runtimeMinutes, 1, MaxRuntimeMinutes, out var knownRuntime))
+        if (!TypedNumbers.TryReadRuntime(runtimeMinutes, out var knownRuntime))
         {
             return new HandEntry(HandEntryStatus.NotARuntime, null);
         }
 
-        var knownRating = UsRatings.Find(rating);
-        if (knownRating is null && !string.IsNullOrWhiteSpace(rating))
+        if (!UsRatings.TryRead(rating, out var knownRating))
         {
             return new HandEntry(HandEntryStatus.NotARating, null);
         }

@@ -7,16 +7,18 @@ using Rewind.Core.Shelves;
 namespace Rewind.Core.Catalog;
 
 /// <summary>
-/// Searches the catalog for F3 Ask the Clerk (Build Plan 4.1), or one shelf of it (Build Plan 4.2), and lists the
-/// genres and tonight's shelves for the clerk to pick from. Each read has a context of its own, and nothing is kept
-/// after it (DATA-6), so one serves every screen. A search isn't a key event, so it logs nothing of its own (OBS-3),
-/// though <see cref="Posters"/> logs a thumbnail it can't read.
+/// Searches the catalog for F3 Ask the Clerk (Build Plan 4.1), or one shelf of it (Build Plan 4.2), lists the genres
+/// and tonight's shelves for the clerk to pick from, and spins for a movie when nobody can decide (Build Plan 4.3), with
+/// its chance from <see cref="Spinner"/>. Each read has a context of its own, and nothing is kept after it (DATA-6),
+/// not even which movie a spin landed on, so one serves every screen. Neither a search nor a spin is a key event, so it
+/// logs nothing of its own (OBS-3), though <see cref="Posters"/> logs a thumbnail or a poster it can't read.
 /// </summary>
 public sealed class CatalogSearch(
     IDbContextFactory<RewindDb> dbFactory,
     IDisplayShelves shelves,
     Posters posters,
-    TimeProvider time) : ICatalogSearch
+    TimeProvider time,
+    Random random) : ICatalogSearch
 {
     /// <summary>
     /// The most hits a search gives: 50, about what the clerk can read down a list. A search that matches more says so,
@@ -56,23 +58,51 @@ public sealed class CatalogSearch(
             return new SearchResult(SearchStatus.NotAYear, [], false);
         }
 
-        var knownRating = UsRatings.Find(rating);
-        if (knownRating is null && !string.IsNullOrWhiteSpace(rating))
+        if (!UsRatings.TryRead(rating, out var knownRating))
         {
             return new SearchResult(SearchStatus.NotARating, [], false);
         }
 
-        var pickedGenre = string.IsNullOrWhiteSpace(genre) ? null : genre;
-        var rows = await ReadRowsAsync(
-            LikePatternFor(text), pickedGenre, knownYear, knownRating, shelfId, cancellationToken);
+        var rows = await ReadRowsAsync(LikePatternFor(text), genre, knownYear, knownRating, shelfId, cancellationToken);
         var hits = new List<MovieHit>(Math.Min(rows.Count, MaxHits));
         foreach (var row in rows.Take(MaxHits))
         {
-            var thumb = await ThumbAsync(row.TmdbId, cancellationToken);
+            var thumb = await PosterAsync(row.TmdbId, PosterSize.Thumb, cancellationToken);
             hits.Add(new MovieHit(row.MovieId, row.Title, row.Year, row.Rating, row.OnShelf, thumb));
         }
 
         return new SearchResult(SearchStatus.Searched, hits, MoreMatched: rows.Count > MaxHits);
+    }
+
+    /// <inheritdoc />
+    public async Task<SpinResult> SpinAsync(
+        string? genre, string? mostMinutes, string? highestRating, int? shelfId, int? lastPickId, CancellationToken cancellationToken)
+    {
+        // Each checked before the database is asked, as a search's year and rating are.
+        if (!TypedNumbers.TryReadRuntime(mostMinutes, out var minutesCap))
+        {
+            return new SpinResult(SpinStatus.NotARuntime, null, []);
+        }
+
+        if (!UsRatings.TryRead(highestRating, out var ratingCap))
+        {
+            return new SpinResult(SpinStatus.NotARating, null, []);
+        }
+
+        var fits = await ReadFitsAsync(genre, minutesCap, ratingCap, shelfId, cancellationToken);
+        if (fits.Count == 0)
+        {
+            return new SpinResult(SpinStatus.NothingFits, null, []);
+        }
+
+        var (pickId, reelIds) = Spinner.Spin([.. fits.Select(movie => movie.MovieId)], lastPickId, random);
+        var byId = fits.ToDictionary(movie => movie.MovieId);
+        var pick = byId[pickId];
+        var poster = await PosterAsync(pick.TmdbId, PosterSize.Register, cancellationToken);
+        return new SpinResult(
+            SpinStatus.Landed,
+            new SpinPick(pick.MovieId, pick.Title, pick.Year, pick.RuntimeMinutes, pick.Rating, poster),
+            [.. reelIds.Select(id => new ReelTitle(byId[id].Title, byId[id].Year))]);
     }
 
     // DATA-12: the names alone, untracked. Two genres can share a name, since only their TMDB IDs are unique, and the
@@ -121,8 +151,43 @@ public sealed class CatalogSearch(
             .ToListAsync(cancellationToken);
     }
 
-    // Each filter the clerk asked for, and only those. SQL's = and LIKE never match a NULL, so a movie whose year,
-    // rating or director is unknown never matches it, and one with no genres has none to match (DATA-3).
+    // DATA-12: untracked, straight into rows, in one statement, so the pick and the titles that go by come from one
+    // moment. What can win is a movie with at least one case on the shelf, looked at in a subquery, as what's listed
+    // is, so a movie in two cases is still one row, no likelier than another. In order of Id, since SQLite promises no
+    // order of its own, so a seeded Random always lands on the same movie (TEST-4).
+    private async Task<List<FitRow>> ReadFitsAsync(
+        string? genre, int? minutesCap, string? ratingCap, int? shelfId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var onShelf = db.Movies.AsNoTracking().Where(m => m.Cases.Any(c => c.Status == CaseStatus.OnShelf));
+        var filtered = Filtered(onShelf, db.ShelfMovies, pattern: null, genre, year: null, rating: null, shelfId);
+        return await Capped(filtered, minutesCap, ratingCap)
+            .OrderBy(m => m.Id)
+            .Select(m => new FitRow(m.Id, m.TmdbId, m.Title, m.Year, m.RuntimeMinutes, m.Rating))
+            .ToListAsync(cancellationToken);
+    }
+
+    // The spin's own two limits, each taking in the one given. SQL's <= and IN never match a NULL, so a movie whose
+    // runtime or rating is unknown never fits a cap on it, and still can when that cap isn't set (DATA-3).
+    private static IQueryable<Movie> Capped(IQueryable<Movie> movies, int? minutesCap, string? ratingCap)
+    {
+        if (minutesCap is { } most)
+        {
+            movies = movies.Where(m => m.RuntimeMinutes <= most);
+        }
+
+        if (ratingCap is not null)
+        {
+            var ratings = UsRatings.UpTo(ratingCap);
+            movies = movies.Where(m => ratings.Contains(m.Rating));
+        }
+
+        return movies;
+    }
+
+    // Each filter the clerk asked for, and only those, for a search and a spin alike. A blank genre is any genre. SQL's
+    // = and LIKE never match a NULL, so a movie whose year, rating or director is unknown never matches it, and one
+    // with no genres has none to match (DATA-3).
     private static IQueryable<Movie> Filtered(
         IQueryable<Movie> movies,
         IQueryable<ShelfMovie> onShelves,
@@ -139,7 +204,7 @@ public sealed class CatalogSearch(
                 || m.Cast.Any(c => EF.Functions.Like(c.Name, pattern, LikeEscape)));
         }
 
-        if (genre is not null)
+        if (!string.IsNullOrWhiteSpace(genre))
         {
             movies = movies.Where(m => m.Genres.Any(g => g.Name == genre));
         }
@@ -164,11 +229,15 @@ public sealed class CatalogSearch(
         return movies;
     }
 
-    // A movie entered by hand has no TMDB ID, and so no thumbnail. Posters answers null for one that's missing or can't
-    // be read (GEN-7). One at a time: each is a few kilobytes on the register's own disk.
-    private Task<byte[]?> ThumbAsync(int? tmdbId, CancellationToken cancellationToken) =>
-        tmdbId is { } id ? posters.ReadAsync(id, PosterSize.Thumb, cancellationToken) : Task.FromResult<byte[]?>(null);
+    // A movie entered by hand has no TMDB ID, and so no poster of either size. Posters answers null for one that's
+    // missing or can't be read (GEN-7). A search reads its hits' one at a time: each thumbnail is a few kilobytes on the
+    // register's own disk.
+    private Task<byte[]?> PosterAsync(int? tmdbId, PosterSize size, CancellationToken cancellationToken) =>
+        tmdbId is { } id ? posters.ReadAsync(id, size, cancellationToken) : Task.FromResult<byte[]?>(null);
 
     // What the read gives each hit, with the TMDB ID that names its thumbnail.
     private sealed record HitRow(int MovieId, int? TmdbId, string Title, int? Year, string? Rating, bool OnShelf);
+
+    // What the read gives each movie a spin could land on, with the TMDB ID that names its poster.
+    private sealed record FitRow(int MovieId, int? TmdbId, string Title, int? Year, int? RuntimeMinutes, string? Rating);
 }

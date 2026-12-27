@@ -186,8 +186,9 @@ public sealed class RewindCoreServicesTests
         Assert.IsType<ReturnDesk>(provider.GetRequiredService<IReturnDesk>());
     }
 
-    // Ask the Clerk injects it, and a host without it would only fail once F3 opened. It reads the posters and asks for
-    // tonight's shelves, and AddRewindCore adds both, so it needs no AddRewindIntake. Making it reads no folder.
+    // Ask the Clerk injects it, and a host without it would only fail once F3 opened. It reads the posters, asks for
+    // tonight's shelves and spins with a Random, and AddRewindCore adds all three, so it needs no AddRewindIntake.
+    // Making it reads no folder.
     [Fact]
     public async Task AddRewindCore_AnyHost_ProvidesTheCatalogSearch()
     {
