@@ -23,6 +23,12 @@ public sealed class CatalogSearchTests
     // An Id no shelf has: each test has a shelf or two.
     private const int NoSuchShelf = 999;
 
+    // TEST-4: the seed fixes every spin, so nothing here passes by luck.
+    private const int Seed = 42;
+
+    // Enough for each of a few movies that fit to win many times.
+    private const int Spins = 300;
+
     // The same length, so only their bytes tell them apart.
     private static readonly byte[] HalloweenThumb = [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x54];
     private static readonly byte[] HalloweenPoster = [0xFF, 0xD8, 0xFF, 0xE0, 0x03, 0x42];
@@ -852,12 +858,520 @@ public sealed class CatalogSearchTests
         Assert.Null(failure);
     }
 
-    // The shelves read the same contexts as the search, so what a test gives those, such as a log, covers both.
-    private static CatalogSearch SearchFor(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<Posters>? postersLog = null)
+    // Build Plan 4.3's Done when, over many spins. Casper runs exactly 100 minutes. The Sandlot runs a minute more,
+    // Clueless is PG-13, and nobody knows Flubber's runtime or School Play's rating (DATA-3), so none of those four
+    // ever wins, and none of their titles goes by.
+    [Fact]
+    public async Task SpinAsync_SchoolNight_LandsOnEveryMovieThatFitsAndShowsNoOther()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddSchoolNightAsync(rewind, ct);
+        var search = SearchFor(rewind);
+
+        var spins = await SpinManyAsync(() => search.SpinAsync(null, "100", "PG", null, null, ct));
+
+        string[] fits = ["Casper (1995)", "Hocus Pocus (1993)", "The Lion King (1994)"];
+        Assert.All(spins, spin => Assert.Equal(SpinStatus.Landed, spin.Status));
+        Assert.Equal(fits, PicksOf(spins));
+        Assert.Equal(fits, ShownIn(spins));
+    }
+
+    // Each limit alone. The reel goes round and round the movies that fit when they're fewer than it holds, so one spin
+    // shows every movie that could win. The minutes and the rating are read as typed ones are, so " pg " is PG.
+    [Theory]
+    [InlineData("Comedy", null, null, new[] { "Casper (1995)", "Clueless (1995)", "Flubber (1997)", "Hocus Pocus (1993)", "School Play", "The Sandlot (1993)" })]
+    [InlineData(null, " 100 ", null, new[] { "Casper (1995)", "Clueless (1995)", "Hocus Pocus (1993)", "School Play", "The Lion King (1994)" })]
+    [InlineData(null, null, " pg ", new[] { "Casper (1995)", "Flubber (1997)", "Hocus Pocus (1993)", "The Lion King (1994)", "The Sandlot (1993)" })]
+    public async Task SpinAsync_OneLimit_ShowsWhatFitsIt(string? genre, string? mostMinutes, string? highestRating, string[] expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddSchoolNightAsync(rewind, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(genre, mostMinutes, highestRating, null, null, ct);
+
+        Assert.Equal(expected, ShownIn([spin]));
+    }
+
+    // Hocus Pocus is on another shelf, so a spin that looked on every shelf, or on none, would show it too.
+    [Fact]
+    public async Task SpinAsync_ShelfAlone_ShowsWhatsOnIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var schoolNight = await AddSchoolNightAsync(rewind, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, schoolNight, null, ct);
+
+        Assert.Equal(["Casper (1995)", "Clueless (1995)", "Flubber (1997)", "School Play", "The Lion King (1994)", "The Sandlot (1993)"], ShownIn([spin]));
+    }
+
+    // Each of the others misses just one of the genre, the minutes, the rating and the shelf, so a spin that left any
+    // one of them out would show that movie too. Only Casper fits them all, so its title is the only one.
+    [Fact]
+    public async Task SpinAsync_EveryLimit_LandsOnTheOneMovieThatFitsThemAll()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var schoolNight = await AddSchoolNightAsync(rewind, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync("Comedy", "100", "PG", schoolNight, null, ct);
+
+        Assert.Equal(("Casper", 1995), (spin.Pick?.Title, spin.Pick?.Year));
+        Assert.Equal([new ReelTitle("Casper", 1995)], spin.Reel);
+    }
+
+    // Null, blank or only white space in every box is no limit, so every movie on the shelf goes by, with those whose
+    // runtime or rating isn't known among them (DATA-3).
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task SpinAsync_NoLimit_ShowsEveryMovieOnTheShelf(string? blank)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddSchoolNightAsync(rewind, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(blank, blank, blank, null, null, ct);
+
+        Assert.Equal(
+            ["Casper (1995)", "Clueless (1995)", "Flubber (1997)", "Hocus Pocus (1993)", "School Play", "The Lion King (1994)", "The Sandlot (1993)"],
+            ShownIn([spin]));
+    }
+
+    // DATA-3: an unknown is out only while there's a cap on it. This one was typed in by hand with nothing but a title.
+    [Fact]
+    public async Task SpinAsync_NoCap_CanLandOnAMovieWithNoRuntimeAndNoRating()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var homeMovies = new Movie { Title = "Home Movies" };
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { homeMovies } });
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(new SpinPick(homeMovies.Id, "Home Movies", Year: null, RuntimeMinutes: null, Rating: null, Poster: null), spin.Pick);
+    }
+
+    // Every field of the pick. Jaws is saved first, so Halloween's Id isn't 1, and it's out tonight, so it can't win.
+    [Fact]
+    public async Task SpinAsync_Movie_GivesItsIdTitleYearRuntimeAndRating()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var halloween = Halloween();
+        halloween.RuntimeMinutes = 91;
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Case { StoreLabel = "RV-00001", Status = CaseStatus.CheckedOut, Movies = { Jaws() } },
+            new Case { StoreLabel = "RV-00002", Movies = { halloween } });
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(new SpinPick(halloween.Id, "Halloween", 1978, 91, "R", Poster: null), spin.Pick);
+    }
+
+    // Two movies' titles take turns until the reel is full, and with more movies than it holds, some don't go by.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(Spinner.ReelLength + 1)]
+    public async Task SpinAsync_TwoMoviesOrMore_FillsTheReelAndEndsWithThePick(int movies)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddNumberedAsync(rewind, movies, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(Spinner.ReelLength, spin.Reel.Count);
+        Assert.Equal(spin.Pick?.Title, spin.Reel[^1].Title);
+    }
+
+    // A search stops at its first 50 hits, but a spin takes in every movie that fits, or the rest could never win.
+    [Fact]
+    public async Task SpinAsync_MoreMoviesThanASearchGives_LeavesNoneOut()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var movies = CatalogSearch.MaxHits + 2;
+        await AddNumberedAsync(rewind, movies, ct);
+        var search = SearchFor(rewind);
+
+        var spins = await SpinManyAsync(() => search.SpinAsync(null, null, null, null, null, ct));
+
+        Assert.Equal(NumberedTitles(movies), ShownIn(spins));
+    }
+
+    // Only a movie with a case on the shelf can win, and Jaws' one case isn't there.
+    [Theory]
+    [InlineData(CaseStatus.CheckedOut)]
+    [InlineData(CaseStatus.Retired)]
+    public async Task SpinAsync_MovieWhoseOnlyCaseIsOutOrRetired_LeavesItOut(CaseStatus status)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Case { StoreLabel = "RV-00001", Status = status, Movies = { Jaws() } },
+            new Case { StoreLabel = "RV-00002", Movies = { Halloween() } });
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(["Halloween (1978)"], ShownIn([spin]));
+    }
+
+    [Fact]
+    public async Task SpinAsync_MovieInNoCase_LeavesItOut()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, Jaws(), new Case { StoreLabel = "RV-00001", Movies = { Halloween() } });
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(["Halloween (1978)"], ShownIn([spin]));
+    }
+
+    // One copy is still there to rent.
+    [Theory]
+    [InlineData(CaseStatus.CheckedOut)]
+    [InlineData(CaseStatus.Retired)]
+    public async Task SpinAsync_MovieWithOneCaseOutOrRetiredAndOneOnTheShelf_CanLandOnIt(CaseStatus status)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var jaws = Jaws();
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Case { StoreLabel = "RV-00001", Status = status, Movies = { jaws } },
+            new Case { StoreLabel = "RV-00002", Movies = { jaws } });
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal("Jaws", spin.Pick?.Title);
+    }
+
+    // Two copies of one movie are still one movie, so each of these two wins about half the time. Counted once a case,
+    // Jaws would win two spins in three, 200 of them.
+    [Fact]
+    public async Task SpinAsync_MovieInTwoCasesOnTheShelf_IsNoLikelierThanAnother()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var jaws = Jaws();
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Case { StoreLabel = "RV-00001", Movies = { jaws } },
+            new Case { StoreLabel = "RV-00002", Movies = { jaws } },
+            new Case { StoreLabel = "RV-00003", Movies = { Halloween() } });
+        var search = SearchFor(rewind);
+
+        var spins = await SpinManyAsync(() => search.SpinAsync(null, null, null, null, null, ct));
+
+        Assert.InRange(spins.Count(spin => spin.Pick?.Title == "Jaws"), 120, 180);
+    }
+
+    // A box set is one case, and any of its movies can win.
+    [Fact]
+    public async Task SpinAsync_BoxSetOnTheShelf_CanLandOnEachOfItsMovies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween(), Jaws(), TrueLies() } });
+        var search = SearchFor(rewind);
+
+        var spins = await SpinManyAsync(() => search.SpinAsync(null, null, null, null, null, ct));
+
+        Assert.Equal(["Halloween (1978)", "Jaws (1975)", "True Lies (1994)"], PicksOf(spins));
+    }
+
+    // NET-12: an answer, not a failure, so the clerk can loosen a limit. No movie here is known to run a minute or less.
+    [Fact]
+    public async Task SpinAsync_NothingFits_SaysSoWithNoPickAndNoReel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddSchoolNightAsync(rewind, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(null, "1", null, null, null, ct);
+
+        Assert.Equal((SpinStatus.NothingFits, null, 0), (spin.Status, spin.Pick, spin.Reel.Count));
+    }
+
+    // NET-12: no movie is on a shelf that isn't there, though both of the shelves there are have movies.
+    [Fact]
+    public async Task SpinAsync_ShelfIdNoShelfHas_SaysNothingFits()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddSchoolNightAsync(rewind, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, NoSuchShelf, null, ct);
+
+        Assert.Equal((SpinStatus.NothingFits, null, 0), (spin.Status, spin.Pick, spin.Reel.Count));
+    }
+
+    // Read as EnterByHand reads a runtime, before the database is asked: NoDatabase throws if it's opened.
+    [Theory]
+    [InlineData("0")]
+    [InlineData("601")]
+    [InlineData("1h")]
+    [InlineData("9.5")]
+    [InlineData("-5")]
+    public async Task SpinAsync_MinutesThatArentARuntime_SaysSoAndAsksTheDatabaseNothing(string mostMinutes)
+    {
+        await using var rewind = new TempRewind();
+
+        var spin = await SearchFor(rewind, new NoDatabase("The catalog search"))
+            .SpinAsync(null, mostMinutes, null, null, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal((SpinStatus.NotARuntime, null, 0), (spin.Status, spin.Pick, spin.Reel.Count));
+    }
+
+    // Read as a search's rating is. DATA-3: no movie is rated NR, and a cap that isn't a rating mustn't let everything
+    // in.
+    [Theory]
+    [InlineData("NR")]
+    [InlineData("PG13")]
+    [InlineData("TV-14")]
+    public async Task SpinAsync_RatingThatIsntOne_SaysSoAndAsksTheDatabaseNothing(string highestRating)
+    {
+        await using var rewind = new TempRewind();
+
+        var spin = await SearchFor(rewind, new NoDatabase("The catalog search"))
+            .SpinAsync(null, null, highestRating, null, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal((SpinStatus.NotARating, null, 0), (spin.Status, spin.Pick, spin.Reel.Count));
+    }
+
+    // Spin after spin, each told where the last one landed, as the clerk presses it again and again. With two movies
+    // that fit, each spin lands on the other one.
+    [Fact]
+    public async Task SpinAsync_ToldTheLastPick_NeverLandsOnItWhileAnotherFits()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween(), Jaws() } });
+        var search = SearchFor(rewind);
+        int? lastPick = null;
+
+        var spins = await SpinManyAsync(async () =>
+        {
+            var spin = await search.SpinAsync(null, null, null, null, lastPick, ct);
+            lastPick = spin.Pick?.MovieId;
+            return spin;
+        });
+
+        var picks = spins.ConvertAll(spin => spin.Pick?.Title);
+        Assert.DoesNotContain(picks.Zip(picks.Skip(1)), pair => pair.First == pair.Second);
+    }
+
+    [Fact]
+    public async Task SpinAsync_LastPickIsTheOnlyMovieThatFits_LandsOnItAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var halloween = Halloween();
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { halloween } });
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, halloween.Id, ct);
+
+        Assert.Equal((SpinStatus.Landed, halloween.Id), (spin.Status, spin.Pick?.MovieId));
+    }
+
+    // Jaws was checked out after the last spin landed on it, so it can't win anyway, and the spin goes just as it would
+    // with no last pick.
+    [Fact]
+    public async Task SpinAsync_LastPickThatNoLongerFits_ChangesNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var jaws = Jaws();
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Case { StoreLabel = "RV-00001", Status = CaseStatus.CheckedOut, Movies = { jaws } },
+            new Case { StoreLabel = "RV-00002", Movies = { Halloween(), TrueLies() } });
+        var withNoLastPick = await SearchFor(rewind, random: new Random(Seed)).SpinAsync(null, null, null, null, null, ct);
+
+        var spin = await SearchFor(rewind, random: new Random(Seed)).SpinAsync(null, null, null, null, jaws.Id, ct);
+
+        Assert.Equal(withNoLastPick.Pick, spin.Pick);
+        Assert.Equal(withNoLastPick.Reel, spin.Reel);
+    }
+
+    // The register's size, not the smaller thumbnail, which is saved too.
+    [Fact]
+    public async Task SpinAsync_MovieWithASavedPoster_GivesItAtTheRegistersSize()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween() } });
+        await SaveAsync(rewind.Paths.Posters, HalloweenId, HalloweenPoster, ct);
+        await SaveAsync(rewind.Paths.Thumbs, HalloweenId, HalloweenThumb, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(HalloweenPoster, spin.Pick?.Poster);
+    }
+
+    // GEN-7: such as when only the thumbnail downloaded, which is too small to stand in for it.
+    [Fact]
+    public async Task SpinAsync_MovieWithNoSavedPoster_LandsOnItWithoutOne()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween() } });
+        await SaveAsync(rewind.Paths.Thumbs, HalloweenId, HalloweenThumb, ct);
+
+        var spin = await SearchFor(rewind).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(("Halloween", null), (spin.Pick?.Title, spin.Pick?.Poster));
+    }
+
+    // GEN-7: a folder where each poster should be can't be read, on Windows or on Linux, and Posters says so in the log
+    // (OBS-4). Three movies fit, and there's one warning, since the pick's poster is the only one read.
+    [Fact]
+    public async Task SpinAsync_PosterThatCantBeRead_LandsWithoutItAndWarnsOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween(), Jaws(), TrueLies() } });
+        foreach (var tmdbId in new[] { HalloweenId, JawsId, TrueLiesId })
+        {
+            Directory.CreateDirectory(Path.Combine(rewind.Paths.Posters, $"{tmdbId}.jpg"));
+        }
+
+        var log = new ListLogger<Posters>();
+
+        var spin = await SearchFor(rewind, postersLog: log).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal((SpinStatus.Landed, null), (spin.Status, spin.Pick?.Poster));
+        Assert.Equal(LogLevel.Warning, Assert.Single(log.Entries).Level);
+    }
+
+    // TEST-4: a seeded Random spins the same way every time, since the movies are read in order of their Ids. SQLite
+    // promises no order to a read that doesn't ask for one, so in one of these the second spin's contexts give such a
+    // read backwards.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SpinAsync_SameSeed_GivesTheSameSpin(bool readBackwards)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddNumberedAsync(rewind, Spinner.ReelLength + 1, ct);
+        var contexts = readBackwards ? rewind.ContextsWith(new BackwardsReads(), pooled: false) : rewind.DbFactory;
+        var first = await SearchFor(rewind, random: new Random(Seed)).SpinAsync(null, null, null, null, null, ct);
+
+        var again = await SearchFor(rewind, contexts, random: new Random(Seed)).SpinAsync(null, null, null, null, null, ct);
+
+        Assert.Equal(first.Pick, again.Pick);
+        Assert.Equal(first.Reel, again.Reel);
+    }
+
+    // DATA-12: one statement, so the pick and the titles that go by come from one moment, and nothing is written.
+    [Fact]
+    public async Task SpinAsync_EveryLimit_AsksTheDatabaseOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var schoolNight = await AddSchoolNightAsync(rewind, ct);
+        var log = new ListLoggerProvider();
+        using var logged = new LoggedContexts(rewind, log);
+
+        await SearchFor(rewind, logged).SpinAsync("Comedy", "100", "PG", schoolNight, null, ct);
+
+        Assert.Single(log.Entries, entry => entry.Message.StartsWith("Executed DbCommand", StringComparison.Ordinal));
+    }
+
+    // As for the search: each EF Core warning throws here, in contexts that compile the read afresh.
+    [Fact]
+    public async Task SpinAsync_EveryLimit_TripsNoEfCoreWarning()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var schoolNight = await AddSchoolNightAsync(rewind, ct);
+
+        var failure = await Record.ExceptionAsync(() => SearchFor(rewind, EveryWarningThrows(rewind)).SpinAsync("Comedy", "100", "PG", schoolNight, null, ct));
+
+        Assert.Null(failure);
+    }
+
+    // NET-7: a screen that closes stops the spin before it sends the database anything. EF Core logs each command it
+    // sends, and logs none here.
+    [Fact]
+    public async Task SpinAsync_Cancelled_ThrowsBeforeAskingTheDatabase()
+    {
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(TestContext.Current.CancellationToken);
+        var log = new ListLoggerProvider();
+        using var logged = new LoggedContexts(rewind, log);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, logged).SpinAsync(null, null, null, null, null, cancelled.Token));
+
+        Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
+        Assert.DoesNotContain(log.Entries, entry => entry.Message.StartsWith("Executed DbCommand", StringComparison.Ordinal));
+    }
+
+    // NET-7: cancelled once the database has answered, so the poster's read is what hears it.
+    [Fact]
+    public async Task SpinAsync_CancelledOnceTheDatabaseAnswered_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween() } });
+        await SaveAsync(rewind.Paths.Posters, HalloweenId, HalloweenPoster, ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => SearchFor(rewind, rewind.ContextsWith(new CancelAfterTheRead(cancel))).SpinAsync(null, null, null, null, null, cancel.Token));
+
+        Assert.True(cancel.IsCancellationRequested); // the interceptor fired
+    }
+
+    // The shelves read the same contexts as the search, so what a test gives those, such as a log, covers both. A test
+    // that compares two spins gives each a new Random with the same seed.
+    private static CatalogSearch SearchFor(
+        TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<Posters>? postersLog = null, Random? random = null)
     {
         var contexts = dbFactory ?? rewind.DbFactory;
         var posters = new Posters(Options.Create(rewind.Paths), postersLog ?? NullLogger<Posters>.Instance);
-        return new(contexts, ShelvesFor(rewind, contexts), posters, rewind.Time);
+        return new(contexts, ShelvesFor(rewind, contexts), posters, rewind.Time, random ?? rewind.Random);
     }
 
     private static DisplayShelves ShelvesFor(TempRewind rewind, IDbContextFactory<RewindDb> contexts) =>
@@ -967,8 +1481,30 @@ public sealed class CatalogSearchTests
         return spooky;
     }
 
+    // Casper is the only one of these that's a comedy, runs 100 minutes or less, is rated PG or lower and is on the
+    // School Night shelf. Each of the others misses just one of those, two of them because nobody knows: Flubber's
+    // runtime and School Play's rating. Returns the School Night shelf's Id.
+    private static async Task<int> AddSchoolNightAsync(TempRewind rewind, CancellationToken cancellationToken)
+    {
+        var comedy = new Genre { TmdbId = 35, Name = "Comedy" };
+        var animation = new Genre { TmdbId = 16, Name = "Animation" };
+        var casper = new Movie { Title = "Casper", Year = 1995, RuntimeMinutes = 100, Rating = "PG", Genres = { comedy } };
+        var lionKing = new Movie { Title = "The Lion King", Year = 1994, RuntimeMinutes = 89, Rating = "G", Genres = { animation } };
+        var sandlot = new Movie { Title = "The Sandlot", Year = 1993, RuntimeMinutes = 101, Rating = "PG", Genres = { comedy } };
+        var clueless = new Movie { Title = "Clueless", Year = 1995, RuntimeMinutes = 97, Rating = "PG-13", Genres = { comedy } };
+        var hocusPocus = new Movie { Title = "Hocus Pocus", Year = 1993, RuntimeMinutes = 96, Rating = "PG", Genres = { comedy } };
+        var flubber = new Movie { Title = "Flubber", Year = 1997, Rating = "PG", Genres = { comedy } };
+        var schoolPlay = new Movie { Title = "School Play", RuntimeMinutes = 60, Genres = { comedy } };
+        await AddInOrderAsync(
+            rewind,
+            cancellationToken,
+            new Case { StoreLabel = "RV-00001", Movies = { casper, lionKing, sandlot, clueless, hocusPocus, flubber, schoolPlay } });
+        await AddShelfAsync(rewind, "Spooky", cancellationToken, hocusPocus);
+        return await AddShelfAsync(rewind, "School Night", cancellationToken, casper, lionKing, sandlot, clueless, flubber, schoolPlay);
+    }
+
     // A seasonal shelf saved straight to the database, with the movies given on it, each saved already. Its season is
-    // October's, though the search never asks. Returns its Id.
+    // October's, though neither a search nor a spin ever asks. Returns its Id.
     private static async Task<int> AddShelfAsync(TempRewind rewind, string name, CancellationToken cancellationToken, params Movie[] movies)
     {
         await using var db = rewind.OpenDb();
@@ -1016,6 +1552,26 @@ public sealed class CatalogSearchTests
 
     // Each hit as the screens show a movie, such as "Halloween (1978)".
     private static List<string> TitlesOf(SearchResult found) => [.. found.Hits.Select(hit => Movie.TitleWithYear(hit.Title, hit.Year))];
+
+    // One spin after another.
+    private static async Task<List<SpinResult>> SpinManyAsync(Func<Task<SpinResult>> spin)
+    {
+        var spins = new List<SpinResult>(Spins);
+        for (var i = 0; i < Spins; i++)
+        {
+            spins.Add(await spin());
+        }
+
+        return spins;
+    }
+
+    // Each movie the spins landed on, once, A to Z.
+    private static List<string> PicksOf(IEnumerable<SpinResult> spins) =>
+        [.. spins.Select(spin => spin.Pick is { } pick ? Movie.TitleWithYear(pick.Title, pick.Year) : "no pick").Distinct().Order(StringComparer.Ordinal)];
+
+    // Each title the spins showed, the picks' among them, once, A to Z.
+    private static List<string> ShownIn(IEnumerable<SpinResult> spins) =>
+        [.. spins.SelectMany(spin => spin.Reel).Select(title => Movie.TitleWithYear(title.Title, title.Year)).Distinct().Order(StringComparer.Ordinal)];
 
     // Contexts in which every EF Core warning throws, rather than going to a log. EF Core compiles a query once for
     // every context that shares its internal services, and warns only then, so a read that another test compiled first
