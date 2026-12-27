@@ -98,8 +98,8 @@ internal static class Program
 
         // Shut Down calls StopApplication, and this then stops every hosted service, such as
         // the scanner's reader. MainForm closes only once they all have (ApplicationStopped),
-        // so when Main ends and disposes the host, nothing is left running. A failed stop is
-        // logged by the host itself.
+        // so when Main ends and disposes the host, only the sound output is left to close. A
+        // failed stop is logged by the host itself.
         _ = host.WaitForShutdownAsync();
 
         // WinForms owns this thread until the window closes; then the host is disposed.

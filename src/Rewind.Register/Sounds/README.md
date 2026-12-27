@@ -10,4 +10,4 @@ Rewind plays these five WAV files (UI-7). They aren't in Git (GIT-6), so keep th
 | `Drop.wav` | a DVD drops into the return box | |
 | `Tick.wav` | the Can't Decide spinner moves on one title | |
 
-Use plain PCM WAV files. A missing or broken file only logs a warning, and Rewind keeps running without that sound (GEN-7).
+Use plain PCM WAV files, mono or stereo and at any sample rate. Rewind reads all five as it starts, so a file changed later plays from the next start, and mixes them into one output, so sounds can overlap ([ADR-0017](../../../docs/adr/0017-sounds-mix-into-one-open-output.md)). A missing or broken file only logs a warning, and Rewind keeps running without that sound (GEN-7).

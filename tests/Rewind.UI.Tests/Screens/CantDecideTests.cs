@@ -223,17 +223,7 @@ public sealed class CantDecideTests : BunitContext
         Assert.Equal(Enumerable.Repeat(Sound.Tick, Spinner.ReelLength), _sounds.Played); // UI-7
     }
 
-    // Speakers that had been quiet took about 600 ms to wake (ADR-0004), and every tick asked for meanwhile would come
-    // out with the first.
-    [Fact]
-    public async Task RunReel_FirstTitle_HoldsUntilSleepingSpeakersWake()
-    {
-        var gaps = await GapsAsync(RenderBox());
-
-        Assert.True(gaps[0] >= TimeSpan.FromMilliseconds(600), $"The first title held for {gaps[0]}.");
-    }
-
-    // The pace ADR-0004 tested the sound player at.
+    // The pace ADR-0017 tested the sound player at.
     [Fact]
     public async Task RunReel_ManyTitles_NeverTicksFasterThanTenASecond()
     {
@@ -242,10 +232,11 @@ public sealed class CantDecideTests : BunitContext
         Assert.All(gaps, gap => Assert.True(gap >= TimeSpan.FromMilliseconds(100), $"A gap was {gap}."));
     }
 
+    // From the very first: the speakers are always awake (ADR-0017), so the first title doesn't hold for them.
     [Fact]
-    public async Task RunReel_AfterTheHold_NoGapIsShorterThanTheOneBefore()
+    public async Task RunReel_ManyTitles_NoGapIsShorterThanTheOneBefore()
     {
-        var gaps = (await GapsAsync(RenderBox()))[1..];
+        var gaps = await GapsAsync(RenderBox());
 
         Assert.All(gaps.Zip(gaps.Skip(1)), pair => Assert.True(pair.Second >= pair.First, $"{pair.Second} came after {pair.First}."));
     }

@@ -1,6 +1,6 @@
 # ADR-0004: Play sounds through WASAPI, one player per sound
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0017
 - **Date:** 2026-10-23
 - **Author:** Ethan
 
