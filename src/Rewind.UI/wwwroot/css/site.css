@@ -568,9 +568,47 @@ body {
 /* The Shelf list is as wide as its longest name, up to a width that keeps Search on the row at zoom 2
    on a 1920 by 1080 screen, beside the longest genre, Science Fiction (UI-8). A member's Staff Picks
    with a name of 30 wide letters would make it 454 px, and push Search past the screen's edge. A name
-   too long for it is cut off where the list shows its pick. */
-#ask-the-clerk-shelf {
+   too long for it is cut off where the list shows its pick. The Can't Decide box's Shelf list matches it. */
+#ask-the-clerk-shelf,
+#cant-decide-shelf {
   max-width: 160px;
+}
+
+/* The Can't Decide box (Build Plan 4.3): the spinner's four limits and Spin in a row, then the panel its
+   titles go by in. The poster's place is there before the poster is, and the title and the facts beside it
+   always fit its height, so the panel never changes size and nothing around it moves. */
+#cant-decide-minutes {
+  width: 48px; /* three digits, as the hand-entry form's runtime */
+}
+
+.cant-decide-panel {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 6px 8px;
+}
+
+.cant-decide-panel img,
+.cant-decide-no-poster {
+  flex: none;
+  width: 133px;
+  height: 200px;
+}
+
+.cant-decide-panel p {
+  margin: 0 0 8px;
+}
+
+/* As large as Checkout's total (UI-8). A long title wraps, even one with no space in it, and stops after
+   four lines, which leaves the facts their line beside the poster. */
+.cant-decide-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 32px;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 /* Who watched?: each person's name beside their list, lined up as the hand-entry form's labels and
