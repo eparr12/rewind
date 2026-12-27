@@ -52,3 +52,16 @@ jobs:
             echo "$f"
             node --input-type=module --check < "$f"
           done
+
+      # A docs pull request's diff is what this script prints. A file it can't read has to be an
+      # error, or git diff would show a changed file as unchanged.
+      - name: Check the Word-to-text script
+        run: |
+          for f in docs/*.docx; do
+            echo "$f"
+            [ -n "$(sh tools/docx-text.sh "$f")" ]
+          done
+          if sh tools/docx-text.sh README.md; then
+            echo "::error::tools/docx-text.sh read README.md as a Word file"
+            exit 1
+          fi
