@@ -1,20 +1,23 @@
 namespace Rewind.Core.Catalog;
 
 /// <summary>
-/// What F3 Ask the Clerk asks of Core to search the catalog, one call per thing the clerk does (ARCH-5): the genres for
-/// the screen's list, and each search. Both only read, and both look only at the listed movies: each one with at least
-/// one case that isn't retired, as the phone catalog lists them. <see cref="CatalogSearch"/> does it, and the screen's
-/// tests use a fake (ADR-0003).
+/// What F3 Ask the Clerk asks of Core to search the catalog, one call per thing the clerk does (ARCH-5): what the
+/// screen's lists hold, as it opens, and each search. Both only read. The genres and the hits come only from the listed
+/// movies: each one with at least one case that isn't retired, as the phone catalog lists them.
+/// <see cref="CatalogSearch"/> does it, and the screen's tests use a fake (ADR-0003).
 /// </summary>
 public interface ICatalogSearch
 {
     /// <summary>
-    /// The genres for the screen's list: the name of each genre a listed movie has, A to Z as the other lists sort. A
-    /// name two genres share, which only their TMDB IDs keep apart, is listed once, and a genre that only movies that
-    /// aren't listed have is left out. Two names that differ only in letter case go in order by character code, so the
-    /// list always reads the same.
+    /// What the screen's Genre and Shelf lists hold: the listed movies' genres, and tonight's shelves. One call gives
+    /// both, since opening the screen is one thing the clerk does (ARCH-5). The shelves come from
+    /// <see cref="Shelves.IDisplayShelves.ListTonightsAsync"/>, which alone says what's on show tonight (ADR-0015).
     /// </summary>
-    Task<IReadOnlyList<string>> GenresAsync(CancellationToken cancellationToken);
+    /// <param name="cancellationToken">
+    /// Cancels the call, such as when the clerk leaves the screen before the answer is in, and the call then throws
+    /// (NET-7).
+    /// </param>
+    Task<SearchChoices> ChoicesAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Searches the listed movies for what the clerk typed and picked, as they typed and picked it. The text, the genre,
@@ -35,15 +38,15 @@ public interface ICatalogSearch
     /// backslash in it is matched as itself, not as a wildcard (DATA-13). Null, blank or only white space matches every
     /// movie.
     /// </param>
-    /// <param name="genre">A genre's name as <see cref="GenresAsync"/> gives it, or null or blank for any genre.</param>
+    /// <param name="genre">A genre's name as <see cref="ChoicesAsync"/> gives it, or null or blank for any genre.</param>
     /// <param name="year">
     /// The year it came out, in digits, from 1888, the oldest film's, to next year, or null or blank for any year.
     /// </param>
     /// <param name="rating">One of <see cref="UsRatings.All"/>, in any letter case, or null or blank for any rating.</param>
     /// <param name="shelfId">
-    /// The Id of a shelf, a member's Staff Picks or a seasonal one, as
-    /// <see cref="Shelves.IDisplayShelves.ListTonightsAsync"/> gives it, to find only the movies on that shelf, or null
-    /// for every movie, whether it sits on a shelf or not. An Id no shelf has finds nothing.
+    /// The Id of a shelf, a member's Staff Picks or a seasonal one, as <see cref="ChoicesAsync"/> gives it, to find only
+    /// the movies on that shelf, or null for every movie, whether it sits on a shelf or not. An Id no shelf has finds
+    /// nothing.
     /// </param>
     /// <param name="cancellationToken">
     /// Cancels the search, such as when the clerk leaves the screen, and the search then throws (NET-7). A year or a

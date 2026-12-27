@@ -14,9 +14,9 @@
    list is back as the search left it, with the cursor on that movie's row. Each Esc goes one step back, as Intake's
    does. Esc in the shelves closes them, with nothing saved. Esc on the list puts the cursor back in the Look for box,
    which keeps what was typed, with the cursor where it was, after the text, so typing adds to it. A second Esc, in
-   the search, clears it, to start a new search. Every Enter in the search searches: a text box submits the form by itself, and
-   keyboard.js has Enter in a list do the same. The search, what it found and the open shelves live in these fields
-   (ADR-0003), so leaving the screen loses them, and only Save in the shelves saves anything. *@
+   the search, clears it, to start a new search. Every Enter in the search searches: a text box submits the form by
+   itself, and keyboard.js has Enter in a list do the same. The search, what it found and the open shelves live in
+   these fields (ADR-0003), so leaving the screen loses them, and only Save in the shelves saves anything. *@
 <div class="ask-the-clerk">
     @* Esc is the form's: the list sits outside it, so Esc on the list never clears the search. While a movie's
        shelves are open, the search ignores the mouse and Tab, as the shell's screen does behind a dialog, so the
@@ -28,7 +28,7 @@
         <label for="ask-the-clerk-genre">Genre:</label>
         <select id="ask-the-clerk-genre" @bind="_genre">
             <option value="">Any</option>
-            @foreach (var genre in _genres)
+            @foreach (var genre in _choices.Genres)
             {
                 <option value="@genre">@genre</option>
             }
@@ -49,7 +49,7 @@
         <label for="ask-the-clerk-shelf">Shelf:</label>
         <select id="ask-the-clerk-shelf" @bind="_shelf">
             <option value="">Any</option>
-            @foreach (var shelf in _tonightsShelves)
+            @foreach (var shelf in _choices.Shelves)
             {
                 <option value="@Choice(shelf)">@shelf.Name</option>
             }
@@ -109,9 +109,8 @@
     private string _rating = "";
     private string _shelf = "";
 
-    // The genres and tonight's shelves for the lists, in Core's order, each read once, as the screen opens.
-    private IReadOnlyList<string> _genres = [];
-    private IReadOnlyList<ShelfRow> _tonightsShelves = [];
+    // What the Genre and Shelf lists hold after Any, in Core's order, read once, as the screen opens. Nothing until then.
+    private SearchChoices _choices = new([], []);
 
     // What the last search that ran found, until the next search or Esc in the search. Null before the first.
     private SearchResult? _found;
@@ -183,22 +182,17 @@
         && string.IsNullOrWhiteSpace(_rating);
 
     // The shelf picked in the Shelf list, or null for Any.
-    private ShelfRow? PickedShelf => _shelf == "" ? null : _tonightsShelves.Single(shelf => Choice(shelf) == _shelf);
+    private ShelfRow? PickedShelf => _shelf == "" ? null : _choices.Shelves.Single(shelf => Choice(shelf) == _shelf);
 
-    // The genres and tonight's shelves wait in the busy line, as a search does, so a read that fails after the clerk
-    // has left goes to ErrorHub, rather than closing the screen they went to (#97). The shelves are read once, as the
-    // screen opens, so a shelf that comes into season while the screen is open is in the list the next time F3 opens.
+    // One call to Core, as the screen opens, for what both lists hold (ARCH-5). It waits in the busy line, as a search
+    // does, so a read that fails after the clerk has left goes to ErrorHub, rather than closing the screen they went to
+    // (#97). It's the only one, so a shelf that comes into season while the screen is open is in the list the next time
+    // F3 opens.
     protected override async Task OnInitializedAsync()
     {
-        if (await WhileBusyAsync("Reading the genres...", Catalog.GenresAsync, Closing) is not { } genres)
+        if (await WhileBusyAsync("Reading the genres and shelves...", Catalog.ChoicesAsync, Closing) is { } choices)
         {
-            return; // the clerk left the screen before Core answered
-        }
-
-        _genres = genres;
-        if (await WhileBusyAsync("Reading the shelves...", Shelves.ListTonightsAsync, Closing) is { } shelves)
-        {
-            _tonightsShelves = shelves;
+            _choices = choices;
         }
     }
 

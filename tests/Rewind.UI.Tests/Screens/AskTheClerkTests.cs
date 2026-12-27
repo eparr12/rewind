@@ -68,8 +68,7 @@ public sealed class AskTheClerkTests : BunitContext
         var errors = new ErrorHub(_errorLog);
         errors.Crashed += () => _crashed = true;
         _dialogs = new DialogService(_sounds);
-        _catalog.Genres = Task.FromResult<IReadOnlyList<string>>(["Horror", "Comedy"]);
-        _shelves.ListingTonights = Task.FromResult<IReadOnlyList<ShelfRow>>([HalloweenShelf, DadsPicks, MomsPicks]);
+        _catalog.Choices = Task.FromResult(new SearchChoices(["Horror", "Comedy"], [HalloweenShelf, DadsPicks, MomsPicks]));
         _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>(ItsShelves);
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
@@ -122,32 +121,38 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal(["", "G", "PG", "PG-13", "R", "NC-17"], options.Select(option => option.GetAttribute("value")));
     }
 
-    // UI-6: the loading state, as the screen opens, until the genres are in.
+    // UI-6: the loading state, as the screen opens, until the genres and the shelves are in, which one answer brings.
     [Fact]
-    public async Task Render_GenresStillBeingRead_SaysSoUntilTheyAreIn()
+    public async Task Render_ChoicesStillBeingRead_SaysSoUntilTheyAreIn()
     {
-        var genres = new TaskCompletionSource<IReadOnlyList<string>>();
-        _catalog.Genres = genres.Task;
+        var choices = new TaskCompletionSource<SearchChoices>();
+        _catalog.Choices = choices.Task;
         var cut = Render<AskTheClerk>();
-        Assert.Equal("Reading the genres...", Prompt(cut));
+        Assert.Equal("Reading the genres and shelves...", Prompt(cut));
         Assert.Equal(["Any"], cut.FindAll("#ask-the-clerk-genre option").Select(option => option.TextContent));
+        Assert.Equal(["Any"], cut.FindAll($"{ShelfList} option").Select(option => option.TextContent));
 
-        await cut.InvokeAsync(() => genres.SetResult(["Horror", "Comedy"]));
+        await cut.InvokeAsync(() => choices.SetResult(new SearchChoices(["Horror", "Comedy"], [DadsPicks])));
 
         Assert.Equal(["Any", "Horror", "Comedy"], cut.FindAll("#ask-the-clerk-genre option").Select(option => option.TextContent));
+        Assert.Equal(["Any", "Dad's Staff Picks"], cut.FindAll($"{ShelfList} option").Select(option => option.TextContent));
         Assert.Equal(BeforeASearch, Prompt(cut));
     }
 
-    // Once, as the screen opens: a search and Esc read them no more.
+    // ARCH-5: opening the screen is one call to Core, for the genres and the shelves together, and a search, a movie's
+    // shelves and Esc make it no more.
     [Fact]
-    public async Task Render_ScreenOpens_ReadsTheGenresOnce()
+    public async Task Render_ScreenOpens_ReadsTheChoicesOnce()
     {
+        _catalog.Search = Found(Nightmare);
         var cut = Render<AskTheClerk>();
-        await SearchForAsync(cut, "curtis");
+        await SubmitAsync(cut);
+        await OpenShelvesAsync(cut);
+        await FormButton(cut, "Cancel").ClickAsync(new MouseEventArgs());
 
         await cut.Find(LookForBox).KeyDownAsync(Escape);
 
-        Assert.Equal(1, _catalog.GenreReads);
+        Assert.Equal(1, _catalog.ChoicesReads);
     }
 
     // Any is blank, which Core reads as every movie, on a shelf or not, then tonight's shelves in the order Core gave
@@ -164,44 +169,13 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal("Any", Chosen(cut.Find(ShelfList)));
     }
 
-    // UI-6: the loading state, once the genres are in, until the shelves are too.
-    [Fact]
-    public async Task Render_ShelvesStillBeingRead_SaysSoUntilTheyAreIn()
-    {
-        var shelves = new TaskCompletionSource<IReadOnlyList<ShelfRow>>();
-        _shelves.ListingTonights = shelves.Task;
-        var cut = Render<AskTheClerk>();
-        Assert.Equal("Reading the shelves...", Prompt(cut));
-        Assert.Equal(["Any"], cut.FindAll($"{ShelfList} option").Select(option => option.TextContent));
-
-        await cut.InvokeAsync(() => shelves.SetResult([DadsPicks]));
-
-        Assert.Equal(["Any", "Dad's Staff Picks"], cut.FindAll($"{ShelfList} option").Select(option => option.TextContent));
-        Assert.Equal(BeforeASearch, Prompt(cut));
-    }
-
-    // Once, as the screen opens: a search, Esc and a movie's shelves read them no more.
-    [Fact]
-    public async Task Render_ScreenOpens_ReadsTonightsShelvesOnce()
-    {
-        _catalog.Search = Found(Nightmare);
-        var cut = Render<AskTheClerk>();
-        await SubmitAsync(cut);
-        await OpenShelvesAsync(cut);
-        await FormButton(cut, "Cancel").ClickAsync(new MouseEventArgs());
-
-        await cut.Find(LookForBox).KeyDownAsync(Escape);
-
-        Assert.Equal(1, _shelves.TonightsReads);
-    }
-
     // UI-10: a name typed on F5, a shelf's or a member's, renders as text, so markup in it shows as typed and draws
     // nothing.
     [Fact]
     public void Render_ShelfNamesWithMarkup_ShowThemAsTyped()
     {
         const string Typed = "<i>Halloween</i> & <b>Friends</b>";
-        _shelves.ListingTonights = Task.FromResult<IReadOnlyList<ShelfRow>>([HalloweenShelf with { Name = Typed }]);
+        _catalog.Choices = Task.FromResult(new SearchChoices([], [HalloweenShelf with { Name = Typed }]));
 
         var cut = Render<AskTheClerk>();
 
@@ -603,15 +577,15 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.False(_crashed);
     }
 
-    // The same for the genres' read, as the screen opens.
+    // The same for the read of the genres and the shelves, as the screen opens.
     [Fact]
-    public async Task Render_GenresReadFails_HandsItToTheErrorBoundary()
+    public async Task Render_ChoicesReadFails_HandsItToTheErrorBoundary()
     {
-        var genres = new TaskCompletionSource<IReadOnlyList<string>>();
-        _catalog.Genres = genres.Task;
+        var choices = new TaskCompletionSource<SearchChoices>();
+        _catalog.Choices = choices.Task;
         _ = Render<AskTheClerk>();
 
-        await Renderer.Dispatcher.InvokeAsync(() => genres.SetException(new InvalidOperationException("The read failed.")));
+        await Renderer.Dispatcher.InvokeAsync(() => choices.SetException(new InvalidOperationException("The read failed.")));
 
         Assert.True(Renderer.UnhandledException.IsCompleted);
         Assert.False(_crashed);
@@ -832,9 +806,9 @@ public sealed class AskTheClerkTests : BunitContext
     }
 
     [Fact]
-    public async Task Dispose_WhileReadingTheGenres_CancelsTheRead()
+    public async Task Dispose_WhileReadingTheChoices_CancelsTheRead()
     {
-        _catalog.Genres = new TaskCompletionSource<IReadOnlyList<string>>().Task;
+        _catalog.Choices = new TaskCompletionSource<SearchChoices>().Task;
         _ = Render<AskTheClerk>();
 
         await DisposeComponentsAsync();
@@ -912,17 +886,18 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal([(LogLevel.Error, "Unhandled exception from AskTheClerk; reported to the shell", (Exception?)failure)], _errorLog.Entries);
     }
 
-    // The genres wait in the busy line too, so a read that fails after the clerk left takes the same route.
+    // The genres and the shelves wait in the busy line too, so a read of them that fails after the clerk left takes the
+    // same route.
     [Fact]
-    public async Task Dispose_WhileReadingTheGenres_ReportsAFailureToErrorHub()
+    public async Task Dispose_WhileReadingTheChoices_ReportsAFailureToErrorHub()
     {
-        var genres = new TaskCompletionSource<IReadOnlyList<string>>();
-        _catalog.Genres = genres.Task;
+        var choices = new TaskCompletionSource<SearchChoices>();
+        _catalog.Choices = choices.Task;
         _ = Render<AskTheClerk>();
         await DisposeComponentsAsync();
         var failure = new InvalidOperationException("The read failed.");
 
-        await Renderer.Dispatcher.InvokeAsync(() => genres.SetException(failure));
+        await Renderer.Dispatcher.InvokeAsync(() => choices.SetException(failure));
 
         Assert.True(_crashed);
         Assert.Equal([(LogLevel.Error, "Unhandled exception from AskTheClerk; reported to the shell", (Exception?)failure)], _errorLog.Entries);
@@ -1536,64 +1511,6 @@ public sealed class AskTheClerkTests : BunitContext
 
         Assert.True(_crashed);
         Assert.Equal([(LogLevel.Error, "Unhandled exception from AskTheClerk; reported to the shell", (Exception?)failure)], _errorLog.Entries);
-    }
-
-    // The shelves' read, as the screen opens, fails to the ErrorBoundary while the screen is open, as the genres' does.
-    [Fact]
-    public async Task Render_ShelvesReadFails_HandsItToTheErrorBoundary()
-    {
-        var shelves = new TaskCompletionSource<IReadOnlyList<ShelfRow>>();
-        _shelves.ListingTonights = shelves.Task;
-        _ = Render<AskTheClerk>();
-
-        await Renderer.Dispatcher.InvokeAsync(() => shelves.SetException(new InvalidOperationException("The read failed.")));
-
-        Assert.True(Renderer.UnhandledException.IsCompleted);
-        Assert.False(_crashed);
-    }
-
-    // The shelves' read takes the token leaving cancels (NET-7).
-    [Fact]
-    public async Task Dispose_WhileReadingTheShelves_CancelsTheRead()
-    {
-        _shelves.ListingTonights = new TaskCompletionSource<IReadOnlyList<ShelfRow>>().Task;
-        _ = Render<AskTheClerk>();
-
-        await DisposeComponentsAsync();
-
-        Assert.True(Assert.Single(_shelves.Tokens).IsCancellationRequested);
-    }
-
-    // A clerk who leaves while the genres are read has gone before the shelves' turn, so nothing reads them.
-    [Fact]
-    public async Task Dispose_WhileReadingTheGenres_ReadsNoShelves()
-    {
-        var genres = new TaskCompletionSource<IReadOnlyList<string>>();
-        _catalog.Genres = genres.Task;
-        _ = Render<AskTheClerk>();
-        await DisposeComponentsAsync();
-
-        await Renderer.Dispatcher.InvokeAsync(() => genres.SetCanceled(_catalog.LastToken)); // as EF Core ends a cancelled query
-
-        Assert.Equal(0, _shelves.TonightsReads);
-        Assert.False(Renderer.UnhandledException.IsCompleted);
-    }
-
-    // The shelves wait in the busy line too, so a read that fails after the clerk left takes the genres' route.
-    [Fact]
-    public async Task Dispose_WhileReadingTheShelves_ReportsAFailureToErrorHub()
-    {
-        var shelves = new TaskCompletionSource<IReadOnlyList<ShelfRow>>();
-        _shelves.ListingTonights = shelves.Task;
-        _ = Render<AskTheClerk>();
-        await DisposeComponentsAsync();
-        var failure = new InvalidOperationException("The read failed.");
-
-        await Renderer.Dispatcher.InvokeAsync(() => shelves.SetException(failure));
-
-        Assert.True(_crashed);
-        Assert.Equal([(LogLevel.Error, "Unhandled exception from AskTheClerk; reported to the shell", (Exception?)failure)], _errorLog.Entries);
-        Assert.False(Renderer.UnhandledException.IsCompleted);
     }
 
     private static Task<SearchResult> Found(params MovieHit[] hits) =>

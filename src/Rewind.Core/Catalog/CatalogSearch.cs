@@ -8,11 +8,15 @@ namespace Rewind.Core.Catalog;
 
 /// <summary>
 /// Searches the catalog for F3 Ask the Clerk (Build Plan 4.1), or one shelf of it (Build Plan 4.2), and lists the
-/// genres the clerk can pick. Each call reads with a context of its own and keeps nothing after it (DATA-6), so one
-/// serves every screen. A search isn't a key event, so it logs nothing of its own (OBS-3), though
-/// <see cref="Posters"/> logs a thumbnail it can't read.
+/// genres and tonight's shelves for the clerk to pick from. Each read has a context of its own, and nothing is kept
+/// after it (DATA-6), so one serves every screen. A search isn't a key event, so it logs nothing of its own (OBS-3),
+/// though <see cref="Posters"/> logs a thumbnail it can't read.
 /// </summary>
-public sealed class CatalogSearch(IDbContextFactory<RewindDb> dbFactory, Posters posters, TimeProvider time) : ICatalogSearch
+public sealed class CatalogSearch(
+    IDbContextFactory<RewindDb> dbFactory,
+    IDisplayShelves shelves,
+    Posters posters,
+    TimeProvider time) : ICatalogSearch
 {
     /// <summary>
     /// The most hits a search gives: 50, about what the clerk can read down a list. A search that matches more says so,
@@ -34,20 +38,12 @@ public sealed class CatalogSearch(IDbContextFactory<RewindDb> dbFactory, Posters
     private static readonly Expression<Func<Movie, bool>> Listed = m => m.Cases.Any(c => c.Status != CaseStatus.Retired);
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> GenresAsync(CancellationToken cancellationToken)
+    public async Task<SearchChoices> ChoicesAsync(CancellationToken cancellationToken)
     {
-        // DATA-12: the names alone, untracked. Two genres can share a name, since only their TMDB IDs are unique, and
-        // the list shows it once. NOCASE, as the other lists sort, then by character code, for two names that differ
-        // only in letter case.
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-        return await db.Movies
-            .AsNoTracking()
-            .Where(Listed)
-            .SelectMany(m => m.Genres.Select(g => g.Name))
-            .Distinct()
-            .OrderBy(name => EF.Functions.Collate(name, NoCase))
-            .ThenBy(name => name)
-            .ToListAsync(cancellationToken);
+        // ADR-0015: what's in season tonight goes by the movie night, and the shelves' own service is the one place that
+        // works it out, so the shelves come from there rather than from a query here.
+        var genres = await GenresAsync(cancellationToken);
+        return new SearchChoices(genres, await shelves.ListTonightsAsync(cancellationToken));
     }
 
     /// <inheritdoc />
@@ -77,6 +73,22 @@ public sealed class CatalogSearch(IDbContextFactory<RewindDb> dbFactory, Posters
         }
 
         return new SearchResult(SearchStatus.Searched, hits, MoreMatched: rows.Count > MaxHits);
+    }
+
+    // DATA-12: the names alone, untracked. Two genres can share a name, since only their TMDB IDs are unique, and the
+    // list shows it once. NOCASE, as the other lists sort, then by character code, for two names that differ only in
+    // letter case.
+    private async Task<List<string>> GenresAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        return await db.Movies
+            .AsNoTracking()
+            .Where(Listed)
+            .SelectMany(m => m.Genres.Select(g => g.Name))
+            .Distinct()
+            .OrderBy(name => EF.Functions.Collate(name, NoCase))
+            .ThenBy(name => name)
+            .ToListAsync(cancellationToken);
     }
 
     // Cleaned and capped as a title typed in by hand is (SEC-5), then found anywhere in the text. Each backslash, % and

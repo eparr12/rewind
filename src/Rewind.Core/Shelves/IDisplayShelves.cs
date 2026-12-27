@@ -3,18 +3,19 @@ using Rewind.Core.MovieNights;
 namespace Rewind.Core.Shelves;
 
 /// <summary>
-/// What F5's Shelves tab and F3 Ask the Clerk ask of Core about the shelves, one call per action (ARCH-5). Each
-/// change that's saved is logged at Information, a line for each shelf it changes (OBS-3), and a change that changes
-/// nothing saves nothing and logs nothing. Each call hands its token on, so one that's cancelled before its save
-/// throws (NET-7). <see cref="DisplayShelves"/> does it.
+/// What F5's Shelves tab and F3 Ask the Clerk ask of Core about the shelves, one call per action (ARCH-5), and
+/// tonight's shelves, which the catalog search asks for on Ask the Clerk's behalf. Each change that's saved is logged at
+/// Information, a line for each shelf it changes (OBS-3), and a change that changes nothing saves nothing and logs
+/// nothing. Each call hands its token on, so one that's cancelled before its save throws (NET-7).
+/// <see cref="DisplayShelves"/> does it.
 /// </summary>
 /// <remarks>
 /// The Store Manager keeps the seasonal shelves: the list, and adding, renaming, re-dating, deactivating and
 /// reactivating a shelf. Nothing deletes a shelf (DATA-4), and no two seasonal shelves share a name (DATA-11). A Staff
 /// Picks shelf isn't the Store Manager's: every member has one from the save that adds them, and it goes by its member
-/// (ADR-0015), so none of those calls lists or changes one. Ask the Clerk lists tonight's shelves and a movie's, Staff
-/// Picks and seasonal alike, and puts a movie on shelves and takes it off them. Anyone at the register can put a movie
-/// on any shelf, so nothing asks whose shelf it is (ADR-0015).
+/// (ADR-0015), so none of those calls lists or changes one. Ask the Clerk lists a movie's shelves, Staff Picks and
+/// seasonal alike, and puts a movie on shelves and takes it off them. Anyone at the register can put a movie on any
+/// shelf, so nothing asks whose shelf it is (ADR-0015).
 /// </remarks>
 public interface IDisplayShelves
 {
@@ -68,10 +69,11 @@ public interface IDisplayShelves
     Task<SeasonalShelfChange> SetActiveAsync(int shelfId, bool isActive, CancellationToken cancellationToken);
 
     /// <summary>
-    /// The shelves to show tonight, for Ask the Clerk's list of shelves and, in Build Plan 4.3, the spinner's: each
-    /// active seasonal shelf whose season takes in tonight's day, by name, then each active member's Staff Picks shelf,
-    /// by the member's name, then card, as the Members tab lists the members. Names sort with their letter case folded
-    /// from A to Z. A shelf with nothing on it is there too. Tonight's day is the one
+    /// The shelves to show tonight, for Ask the Clerk's Shelf list, which has them from
+    /// <see cref="Catalog.ICatalogSearch.ChoicesAsync"/> along with the genres, and, in Build Plan 4.3, for the
+    /// spinner's: each active seasonal shelf whose season takes in tonight's day, by name, then each active member's
+    /// Staff Picks shelf, by the member's name, then card, as the Members tab lists the members. Names sort with their
+    /// letter case folded from A to Z. A shelf with nothing on it is there too. Tonight's day is the one
     /// <see cref="ListSeasonalAsync"/> goes by, so the Halloween shelf is there until Halloween night's Close Out
     /// (ADR-0015).
     /// </summary>
