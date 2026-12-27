@@ -86,8 +86,9 @@ internal sealed partial class NAudioPlayer : ISoundPlayer, IAsyncDisposable
             _closing.Cancel();
         }
 
-        // Main waits for this on the WinForms thread, so it can't need that thread to finish.
-        await Task.WhenAny(_playing, Task.Delay(LongestClose, _time)).ConfigureAwait(false);
+        // Main waits for this on the WinForms thread, so it can't need that thread to finish. Running
+        // out of time would throw, but by then there's nothing left to do about a driver that hangs.
+        await _playing.WaitAsync(LongestClose, _time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         _closing.Dispose();
     }
 
