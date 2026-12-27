@@ -1,0 +1,248 @@
+@inject ISoundPlayer Sounds
+@inject TimeProvider Time
+
+@* The Can't Decide box (Build Plan 4.3): Ask the Clerk's spinner, in a 98.css group box. One row holds the four
+   limits a spin can have and Spin, which hands them to the screen as they were typed and picked. Enter in any of the
+   four presses it: a text box submits the form by itself, and keyboard.js has Enter in a list do the same. Spin isn't
+   drawn as the default button, since F3's Search is, and a Windows 98 window has one. Under the row, the panel shows
+   the movie. The screen asks Core for the spin, then has RunReelAsync run the titles past, one tick each, and land.
+   The panel is its full size from the start, so nothing around it moves. Esc stops here, as the Shelves form's does,
+   and the screen says what it clears. That only stops Blazor's handlers, so keyboard.js still hears Enter and F1 to
+   F5. The box asks Core nothing and shows no dialog. *@
+<fieldset class="cant-decide" @onkeydown="OnKeyDownAsync" @onkeydown:stopPropagation="true">
+    <legend>Can't decide?</legend>
+    <form class="field-row" @onsubmit="SpinAsync" @onsubmit:preventDefault>
+        <label for="cant-decide-genre">Genre:</label>
+        <select id="cant-decide-genre" @bind="_genre">
+            <option value="">Any</option>
+            @foreach (var genre in Genres)
+            {
+                <option value="@genre">@genre</option>
+            }
+        </select>
+        @* A text box, as the hand-entry form's runtime is, so a slip such as 9O reaches Core as typed, and isn't handed
+           over as blank, which would let any movie win. *@
+        <label for="cant-decide-minutes">Minutes, at most:</label>
+        <input id="cant-decide-minutes" type="text" autocomplete="off"
+               maxlength="@MinutesLength" @ref="_minutesBox" @bind="_minutes" @bind:event="oninput" />
+        <label for="cant-decide-rating">Rating, at most:</label>
+        <select id="cant-decide-rating" @bind="_rating">
+            <option value="">Any</option>
+            @foreach (var rating in UsRatings.All)
+            {
+                <option value="@rating">@rating</option>
+            }
+        </select>
+        <label for="cant-decide-shelf">Shelf:</label>
+        <select id="cant-decide-shelf" @bind="_shelfId">
+            <option value="">Any</option>
+            @foreach (var shelf in Shelves)
+            {
+                <option value="@shelf.Id">@shelf.Name</option>
+            }
+        </select>
+        <button type="submit">Spin</button>
+    </form>
+    <div class="sunken-panel cant-decide-panel">
+        @if (_shown.Poster is { } poster)
+        {
+            <img src="@poster" width="133" height="200" alt="" />
+        }
+        else
+        {
+            <span class="cant-decide-no-poster"></span>
+        }
+        <div>
+            <p class="cant-decide-title">@_shown.Title</p>
+            @if (_shown.Facts is { Length: > 0 } facts)
+            {
+                <p>@facts</p>
+            }
+        </div>
+    </div>
+</fieldset>
+
+@code {
+    // The longest runtime Core takes, 600 minutes, is three digits, as in the hand-entry form (SEC-5).
+    private const int MinutesLength = 3;
+
+    // The reel's clock, made for the 22 titles of Spinner.ReelLength, which go by in about 4.3 seconds.
+
+    // How long the first title holds. Speakers that have been quiet take about this long to wake (ADR-0004), so with
+    // less, a spin's first ticks could all come out at once.
+    private static readonly TimeSpan FirstHold = TimeSpan.FromMilliseconds(600);
+
+    // The gap between titles at full speed: ten ticks a second, the pace ADR-0004 tested the sound player at.
+    private static readonly TimeSpan FastestGap = TimeSpan.FromMilliseconds(100);
+
+    // The gaps it slows down over before it lands, each this many times as long as the one before.
+    private const int SlowingGaps = 8;
+    private const double SlowingFactor = 1.25;
+
+    // The panel before a spin, after one that didn't land, and once the screen has cleared it.
+    private static readonly Shown BeforeASpin = new("What'll it be tonight?", Poster: null, Facts: "");
+
+    private ElementReference _minutesBox;
+
+    // The four limits, just as the clerk typed and picked them. Each starts blank, or null for the shelf, which is
+    // what Any holds.
+    private string _genre = "";
+    private string _minutes = "";
+    private string _rating = "";
+    private int? _shelfId;
+
+    private Shown _shown = BeforeASpin;
+
+    /// <summary>What the Genre list holds after Any, in the order given, as <see cref="SearchChoices.Genres"/> has them.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Genres { get; set; } = [];
+
+    /// <summary>What the Shelf list holds after Any, in the order given, as <see cref="SearchChoices.Shelves"/> has them.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ShelfRow> Shelves { get; set; } = [];
+
+    /// <summary>
+    /// Called with the four limits when the clerk presses Spin, or Enter in any of them, for
+    /// <see cref="ICatalogSearch.SpinAsync"/>. It's called while a reel runs too, so the screen ignores one that comes
+    /// while it's busy.
+    /// </summary>
+    [Parameter]
+    public EventCallback<Limits> OnSpin { get; set; }
+
+    /// <summary>
+    /// Called when the clerk presses Esc anywhere in the box, while a reel runs or not, so the screen can cancel the
+    /// spin or call <see cref="Clear"/>.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
+
+    /// <summary>
+    /// Runs a spin's titles past in the panel, each with one tick (UI-7), and lands on its movie, with the poster and
+    /// the facts, which the page has nothing of until then. It finishes once the movie is showing. The last spin's
+    /// movie goes before the first title shows, since that can be the same movie's title. The screen runs it inside its
+    /// busy line, so one runs at a time, and a failure in it has its route (UI-11).
+    /// </summary>
+    /// <param name="landed">A spin that landed, from <see cref="ICatalogSearch.SpinAsync"/>.</param>
+    /// <param name="cancellationToken">
+    /// Stops it where it is, such as for Esc, or because the clerk left the screen. No tick comes after that, the panel
+    /// goes back to how it was before the first spin, and this throws. Cancelled already, it shows no title and plays
+    /// no tick.
+    /// </param>
+    /// <exception cref="ArgumentException">The spin didn't land, so there's no reel to run.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled before it landed.</exception>
+    public async Task RunReelAsync(SpinResult landed, CancellationToken cancellationToken)
+    {
+        if (landed.Pick is not { } pick)
+        {
+            // NET-12: the screen reads the status first, so only a bug gets here, and it should be loud.
+            throw new ArgumentException($"A spin that came back {landed.Status} has no reel to run.", nameof(landed));
+        }
+
+        var reel = landed.Reel;
+        try
+        {
+            for (var place = 0; place < reel.Count; place++)
+            {
+                // The gap's own wait hears a cancel too, but not one that comes once the gap is up and before the
+                // renderer gets to the next title.
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var lands = place == reel.Count - 1;
+                ShowTitle(reel[place], lands ? pick : null);
+                if (!lands)
+                {
+                    await Task.Delay(GapAfter(place, reel.Count), Time, cancellationToken); // NET-8
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ClearMovie();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Puts the panel back to how it was before the first spin, with the limits left as they are, such as for a spin
+    /// that didn't land, so the last one's movie never sits beside a line that says nothing fits.
+    /// </summary>
+    public void ClearMovie() => Show(BeforeASpin);
+
+    /// <summary>
+    /// Puts the whole box back to how it opened, the four limits as well as the panel, such as for Esc.
+    /// </summary>
+    public void Clear()
+    {
+        _genre = "";
+        _minutes = "";
+        _rating = "";
+        _shelfId = null;
+        ClearMovie();
+    }
+
+    /// <summary>Puts the cursor in the minutes box, for a slip in it, such as 9O for 90.</summary>
+    public Task FocusMinutesAsync() => _minutesBox.FocusAsync().AsTask();
+
+    private Task SpinAsync() => OnSpin.InvokeAsync(new Limits(_genre, _minutes, _rating, _shelfId));
+
+    // UI-3: Esc is the screen's to answer, from any limit or the button.
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+        }
+    }
+
+    // One title of the reel, with its tick (UI-7). The last one comes with the movie it lands on, whose poster and facts
+    // go beside it.
+    private void ShowTitle(ReelTitle title, SpinPick? landsOn)
+    {
+        var words = MovieTitle.WithYear(title.Title, title.Year);
+        Show(landsOn is null
+            ? new(words, Poster: null, Facts: "")
+            : new(words, landsOn.Poster is { } poster ? PosterImage.Source(poster) : null, Facts(landsOn)));
+        Sounds.Play(Sound.Tick);
+    }
+
+    // UI-2: what's shown takes the place of what was, whole and at once, so nothing of one movie is left beside another.
+    private void Show(Shown shown)
+    {
+        _shown = shown;
+        StateHasChanged(); // the screen calls these methods, and Blazor draws only for the box's own events
+    }
+
+    // How long the title at this place in the reel, counted from 0, holds before the next one. The last has no gap: the
+    // reel lands on it.
+    private static TimeSpan GapAfter(int place, int titles)
+    {
+        if (place == 0)
+        {
+            return FirstHold;
+        }
+
+        var gapsLeft = titles - 1 - place; // this one among them
+        return gapsLeft > SlowingGaps
+            ? FastestGap
+            : FastestGap * Math.Pow(SlowingFactor, SlowingGaps + 1 - gapsLeft);
+    }
+
+    // Such as "Rated R · 91 minutes", as Intake's "In this case" writes them. What isn't known is left out (DATA-3).
+    private static string Facts(SpinPick pick) =>
+        string.Join(" · ", new[]
+        {
+            pick.Rating is { } rating ? $"Rated {rating}" : null,
+            pick.RuntimeMinutes is { } minutes ? $"{minutes} minutes" : null,
+        }.OfType<string>());
+
+    /// <summary>The four limits, just as the clerk typed and picked them, for Core to check.</summary>
+    /// <param name="Genre">The genre picked from the list, or blank for Any.</param>
+    /// <param name="MostMinutes">The longest the movie can run, in minutes, or blank.</param>
+    /// <param name="HighestRating">The strongest US rating the movie can have, picked from the list, or blank for Any.</param>
+    /// <param name="ShelfId">The Id of the shelf picked from the list, or null for Any.</param>
+    public sealed record Limits(string Genre, string MostMinutes, string HighestRating, int? ShelfId);
+
+    // What the panel shows: a title as it goes by, the movie it landed on, or the line before a spin. The poster is an
+    // img's src, made once, and null for none, and the facts are blank for none.
+    private sealed record Shown(string Title, string? Poster, string Facts);
+}
