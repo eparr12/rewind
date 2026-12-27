@@ -135,6 +135,17 @@ public sealed class SpinnerTests
         Assert.All(spins, spin => Assert.Equal(22, spin.ReelIds.Distinct().Count()));
     }
 
+    // A shuffle works in place, so it's done on a copy.
+    [Fact]
+    public void Spin_ListOfMovies_LeavesItInOrder()
+    {
+        var movies = Movies(22);
+
+        Spinner.Spin(movies, lastPickId: null, new Random(Seed));
+
+        Assert.Equal(Movies(22), movies);
+    }
+
     // NET-12: a spin with nothing to land on says so before it gets here, so only a bug can, and a bug should be loud.
     [Fact]
     public void Spin_NoMovies_IsRefused()
