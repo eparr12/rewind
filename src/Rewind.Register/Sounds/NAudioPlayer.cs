@@ -21,6 +21,10 @@ internal sealed partial class NAudioPlayer : ISoundPlayer, IAsyncDisposable
 {
     private const string SoundsFolder = "Sounds";
 
+    // A sound starts at the first sample louder than this share of full volume. The silence a file
+    // has before that would only make its sound late.
+    private const float QuietestStart = 0.01f;
+
     // Closing the output takes about 150 ms. If the speakers' driver hangs, Rewind closes without it.
     private static readonly TimeSpan LongestClose = TimeSpan.FromSeconds(1);
 
@@ -167,7 +171,7 @@ internal sealed partial class NAudioPlayer : ISoundPlayer, IAsyncDisposable
     }
 
     // Any plain PCM WAV will do, mono or stereo and at any rate: this converts it to the format
-    // the output mixes in.
+    // the output mixes in, and skips the silence it starts with.
     private static float[] ReadClip(string file)
     {
         using var reader = new WaveFileReader(file);
@@ -189,7 +193,10 @@ internal sealed partial class NAudioPlayer : ISoundPlayer, IAsyncDisposable
             samples.AddRange(buffer.AsSpan(0, count));
         }
 
-        return [.. samples];
+        // On a whole frame, or left and right would swap. A file with nothing that loud stays whole.
+        var start = Math.Max(0, samples.FindIndex(sample => Math.Abs(sample) > QuietestStart));
+        start -= start % SoundOutput.Format.Channels;
+        return [.. samples[start..]];
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The {Sound} sound is off: {File} is missing")]

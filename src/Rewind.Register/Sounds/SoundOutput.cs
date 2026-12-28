@@ -10,7 +10,8 @@ namespace Rewind.Register.Sounds;
 /// </summary>
 /// <remarks>
 /// NAudio reads it about every 10 ms, on a thread of its own that must never wait: the speakers
-/// have at most 50 ms in hand. Any thread may call the rest.
+/// have at most 50 ms in hand. Any thread may call the rest, but only one at a time may call
+/// <see cref="TryAdd"/>, which <see cref="NAudioPlayer"/>'s lock sees to.
 /// </remarks>
 /// <param name="time">The clock that says how long it's been quiet (NET-8).</param>
 /// <param name="played">Called on NAudio's thread each time a sound has played to its end.</param>
@@ -30,9 +31,11 @@ internal sealed class SoundOutput(TimeProvider time, Action played) : ISamplePro
     /// </summary>
     public static readonly WaveFormat Format = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, Channels);
 
-    // A driver that hangs doesn't say so: it only stops asking for samples. Without this limit, one
-    // hang could leave Rewind silent for the rest of the night, with nothing in the log.
+    // A driver that hangs doesn't say so: it only stops asking for samples. Without a limit, one hang
+    // could leave Rewind silent for the rest of the night, with nothing in the log. Until an output has
+    // asked at all, it's still opening, and speakers that are only slow to wake need longer.
     private static readonly TimeSpan LongestQuiet = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan LongestOpening = TimeSpan.FromSeconds(5);
 
     private readonly MixingSampleProvider _mixer = new(Format) { ReadFully = true }; // silence when there's nothing to mix
 
@@ -40,10 +43,11 @@ internal sealed class SoundOutput(TimeProvider time, Action played) : ISamplePro
     // couldn't open, stopped by itself or went quiet.
     private readonly TaskCompletionSource _over = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private readonly HashSet<float[]> _waiting = []; // the sounds asked for before it opened; only TryAdd uses it
     private Task _opening = Task.CompletedTask;
     private WasapiPlayer? _player;
-    private long _lastAsked = time.GetTimestamp(); // for samples, so an output that hangs while it opens is quiet too
-    private bool _asked; // whether it ever has; only NAudio's thread uses it
+    private long _lastAsked = time.GetTimestamp(); // for samples, or when it started to open
+    private bool _asked; // whether it ever has
 
     WaveFormat ISampleProvider.WaveFormat => Format;
 
@@ -61,8 +65,8 @@ internal sealed class SoundOutput(TimeProvider time, Action played) : ISamplePro
     }
 
     /// <summary>
-    /// Mixes a sound in, to start with the next samples NAudio asks for, or with the first ones
-    /// when it's still opening.
+    /// Mixes a sound in, to start with the next samples NAudio asks for. While the output is still
+    /// opening, the sound waits for the first ones, and asking for it again adds nothing.
     /// </summary>
     /// <param name="clip">The sound's samples, in <see cref="Format"/>.</param>
     /// <param name="started">
@@ -71,8 +75,11 @@ internal sealed class SoundOutput(TimeProvider time, Action played) : ISamplePro
     /// <returns>False when this output is over, so the sound needs another.</returns>
     public bool TryAdd(float[] clip, Action<TimeSpan> started)
     {
+        // _asked first, because Read sets it last. The other way round, NAudio's first read could come
+        // in between, and a slow opening would look like a hang.
+        var asked = Volatile.Read(ref _asked);
         var quiet = time.GetElapsedTime(Volatile.Read(ref _lastAsked));
-        if (quiet >= LongestQuiet)
+        if (quiet >= (asked ? LongestQuiet : LongestOpening))
         {
             _over.TrySetException(new TimeoutException($"The output hasn't asked for samples in {quiet.TotalSeconds:F1} seconds."));
         }
@@ -82,7 +89,13 @@ internal sealed class SoundOutput(TimeProvider time, Action played) : ISamplePro
             return false;
         }
 
-        _mixer.AddMixerInput(new PlayingClip(clip, () => started(_player?.CurrentLatency ?? TimeSpan.Zero)));
+        // Whatever waits for it to open starts at the same instant, so each sound waits only once.
+        // Otherwise a spin's ticks would pile up and all come out as one loud one.
+        if (asked || _waiting.Add(clip))
+        {
+            _mixer.AddMixerInput(new PlayingClip(clip, () => started(_player?.CurrentLatency ?? TimeSpan.Zero)));
+        }
+
         return true;
     }
 
@@ -100,14 +113,14 @@ internal sealed class SoundOutput(TimeProvider time, Action played) : ISamplePro
     int ISampleProvider.Read(Span<float> buffer)
     {
         // It hung and came back by itself, so whatever was asked for meanwhile is too late to play
-        // now. One that was only slow to open still plays the sound it was opened for.
+        // now. One that was only slow to open still plays what waited for it.
         if (_asked && time.GetElapsedTime(_lastAsked) >= LongestQuiet)
         {
             _mixer.RemoveAllMixerInputs();
         }
 
-        _asked = true;
         Volatile.Write(ref _lastAsked, time.GetTimestamp());
+        Volatile.Write(ref _asked, true); // last: TryAdd says why
         return _mixer.Read(buffer);
     }
 
