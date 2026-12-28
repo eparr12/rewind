@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Rewind.Core.Catalog;
 using Rewind.Core.Devices;
 using Rewind.Core.Scans;
@@ -19,13 +20,25 @@ namespace Rewind.UI.Tests.Screens;
 
 public sealed class AskTheClerkTests : BunitContext
 {
-    private const string BeforeASearch = "Type part of a title or a name, type a year, or pick a genre, a rating or a shelf, then press Enter.";
+    private const string BeforeASearch =
+        "Type part of a title or a name, type a year, or pick a genre, a rating or a shelf, then press Enter. Can't decide? Press Spin.";
     private const string NotAYear = "The year is four digits, such as 1978, or blank.";
     private const string NotARating = "Pick a rating from the list, or Any.";
     private const string TickTheShelves = "Tick or untick a shelf with Space, then press Enter to save, or Esc to cancel.";
     private const string LookForBox = "#ask-the-clerk-text";
     private const string YearBox = "#ask-the-clerk-year";
     private const string ShelfList = "#ask-the-clerk-shelf";
+
+    // The Can't Decide box, by itself in CantDecideTests and here as the screen runs it.
+    private const string CantDecideBox = ".ask-the-clerk-prompt + .cant-decide"; // right under the line
+    private const string MinutesBox = "#cant-decide-minutes";
+    private const string NoMovie = "What'll it be tonight?";
+    private const string Spinning = "Spinning... Press Esc to stop.";
+    private const string LandedOnHook =
+        "Tonight's movie: Hook (1991). It's on the shelf. Press F1 to check it out, or Enter to spin again.";
+
+    // Longer than the reel holds any title, so each second brings one more.
+    private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
 
     private static readonly KeyboardEventArgs Escape = new() { Key = "Escape" };
     private static readonly KeyboardEventArgs Enter = new() { Key = "Enter" };
@@ -39,6 +52,10 @@ public sealed class AskTheClerkTests : BunitContext
 
     // Build Plan 4.2's movie, which goes on the Halloween and the Christmas shelves.
     private static readonly MovieHit Nightmare = new(5, "The Nightmare Before Christmas", 1993, "PG", OnShelf: true, Thumb: null);
+
+    // The movies spins land on. Casper is what a school night's 100 minutes and PG let in, right at both limits.
+    private static readonly SpinPick Hook = new(6, "Hook", 1991, RuntimeMinutes: 142, "PG", Poster: [0xFF, 0xD8, 0xFF, 0xE4]);
+    private static readonly SpinPick Casper = new(7, "Casper", 1995, RuntimeMinutes: 100, "PG", Poster: null);
 
     // Tonight's shelves, as Core lists them: a seasonal shelf in season, then each member's Staff Picks. No Id is in
     // that order, so a list that sorted them would show it.
@@ -58,6 +75,7 @@ public sealed class AskTheClerkTests : BunitContext
     private readonly FakeDisplayShelves _shelves = new();
     private readonly FakeScanner _scanner = new();
     private readonly FakeSoundPlayer _sounds = new();
+    private readonly FakeTimeProvider _time = new();
     private readonly DialogService _dialogs;
     private readonly ListLogger<AskTheClerk> _log = new();
     private readonly ListLogger<ErrorHub> _errorLog = new();
@@ -73,6 +91,8 @@ public sealed class AskTheClerkTests : BunitContext
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
         Services.AddSingleton<IScanner>(_scanner);
+        Services.AddSingleton<ISoundPlayer>(_sounds);
+        Services.AddSingleton<TimeProvider>(_time);
         Services.AddSingleton(_dialogs);
         Services.AddSingleton<ILogger<AskTheClerk>>(_log);
         Services.AddSingleton(errors);
@@ -189,22 +209,23 @@ public sealed class AskTheClerkTests : BunitContext
     {
         var cut = Render<AskTheClerk>();
 
-        var caps = cut.FindAll("input").Select(box => (box.Id, box.GetAttribute("maxlength")));
+        var caps = cut.FindAll(".ask-the-clerk-search input").Select(box => (box.Id, box.GetAttribute("maxlength")));
 
         Assert.Equal([("ask-the-clerk-text", "200"), ("ask-the-clerk-year", "4")], caps);
     }
 
     // UI-3: Search is the default button, the form's one submit button, which Enter in a box or a list presses, drawn
-    // with the dark border of a Windows 98 dialog's default.
+    // with the dark border of a Windows 98 dialog's default. It's the only one drawn so, Spin's box being there or not.
     [Fact]
     public void Render_Buttons_SearchIsTheDefault()
     {
         var cut = Render<AskTheClerk>();
 
-        var search = Assert.Single(cut.FindAll("button"));
+        var search = Assert.Single(cut.FindAll(".ask-the-clerk-search button"));
 
         Assert.Equal(("Search", "submit"), (search.TextContent, search.GetAttribute("type")));
         Assert.Contains("default", search.ClassList);
+        Assert.Single(cut.FindAll("button.default"));
     }
 
     // ARCH-5: one call to Core for each search, with each box in its own place, and the shelf as Core gave its Id. A
@@ -610,7 +631,7 @@ public sealed class AskTheClerkTests : BunitContext
         await cut.Find(control).KeyDownAsync(Escape);
 
         Assert.Equal(("", "", "", "", ""), Boxes(cut));
-        Assert.Equal(["Any", "Any", "Any"], cut.FindAll("select").Select(Chosen));
+        Assert.Equal(["Any", "Any", "Any"], cut.FindAll(".ask-the-clerk-search select").Select(Chosen));
         Assert.Empty(cut.FindAll(".movie-hits-list"));
         Assert.Equal(BeforeASearch, Prompt(cut));
     }
@@ -1513,12 +1534,669 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal([(LogLevel.Error, "Unhandled exception from AskTheClerk; reported to the shell", (Exception?)failure)], _errorLog.Entries);
     }
 
+    // Build Plan 4.3: the Can't Decide box opens with the screen, right under the line, for a clerk with nothing to look
+    // for. The cursor still starts in the Look for box, and the box takes it from there only once it's asked to.
+    [Fact]
+    public void Render_ScreenOpens_ShowsTheCantDecideBoxWithTheCursorInTheLookForBox()
+    {
+        var cut = Render<AskTheClerk>();
+
+        Assert.Single(cut.FindAll(CantDecideBox));
+        Assert.Equal(NoMovie, MovieShown(cut));
+        AssertFocusedLast(ElementId(cut, LookForBox), focuses: 1);
+    }
+
+    // ARCH-5: the box's lists hold what the one read brought, as the search's do, in the box the screen opens with and
+    // in the one that comes back after a search.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Render_CantDecideBox_ListsTheGenresAndShelvesOfTheOneRead(bool afterASearch)
+    {
+        var cut = Render<AskTheClerk>();
+        if (afterASearch)
+        {
+            await SubmitAsync(cut);
+            await cut.Find(LookForBox).KeyDownAsync(Escape);
+        }
+
+        var genres = cut.FindAll("#cant-decide-genre option");
+        var shelves = cut.FindAll("#cant-decide-shelf option");
+
+        Assert.Equal(["Any", "Horror", "Comedy"], genres.Select(option => option.TextContent));
+        Assert.Equal(["Any", "Halloween", "Dad's Staff Picks", "Mom's Staff Picks"], shelves.Select(option => option.TextContent));
+        Assert.Equal(1, _catalog.ChoicesReads);
+    }
+
+    // ARCH-5, SEC-5: one call to Core for each spin, with each of the four in its own place, just as it was typed or
+    // picked, a slip such as 9O too, for Core to check. Nothing has landed yet, so there's no last pick.
+    [Fact]
+    public async Task Spin_TheFourSet_AsksCoreOnceWithEachInItsPlace()
+    {
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, "Horror", "9O ", "PG-13", DadsPicks);
+
+        await SpinAsync(cut);
+
+        Assert.Equal([("Horror", "9O ", "PG-13", 2, null)], _catalog.Spins);
+        Assert.Empty(_catalog.Searches);
+    }
+
+    // Build Plan 4.3's Done when, as the clerk does it: a school night's 100 minutes and PG go to Core as typed and
+    // picked. Core's own tests pin that a movie whose runtime or rating is unknown never fits them.
+    [Fact]
+    public async Task Spin_DoneWhen_AHundredMinutesAndPgGoToCoreAsTypedAndPicked()
+    {
+        _catalog.Spin = Landed(Casper);
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, minutes: "100", rating: "PG");
+
+        await LandAsync(cut);
+
+        Assert.Equal([("", "100", "PG", null, null)], _catalog.Spins);
+        Assert.Equal("Casper (1995)", MovieShown(cut));
+    }
+
+    // Each spin hands Core the movie the last one landed on, for Core to pass over while another fits.
+    [Fact]
+    public async Task Spin_AfterALanding_HandsCoreTheMovieItLandedOn()
+    {
+        var cut = Render<AskTheClerk>();
+        foreach (var pick in (SpinPick[])[Hook, Casper, Hook])
+        {
+            _catalog.Spin = Landed(pick);
+            await LandAsync(cut);
+        }
+
+        Assert.Equal([null, Hook.MovieId, Casper.MovieId], _catalog.Spins.Select(spin => spin.LastPickId));
+    }
+
+    // Only a landing changes the last pick, for as long as the screen is open. A spin that Esc stopped was on its way to
+    // Casper, and never got there.
+    [Theory]
+    [InlineData("a spin that Esc stopped")]
+    [InlineData("a spin that nothing fit")]
+    [InlineData("a slip in the minutes")]
+    [InlineData("Esc in the box")]
+    [InlineData("a search, then Esc in it")]
+    public async Task Spin_NothingLandedSinceTheLastPick_HandsCoreTheSameOne(string between)
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        await LandAsync(cut);
+        switch (between)
+        {
+            case "a spin that Esc stopped":
+                _catalog.Spin = Landed(Casper);
+                var stopped = SpinAsync(cut);
+                await cut.Find(MinutesBox).KeyDownAsync(Escape);
+                Assert.Equal(BeforeASearch, Prompt(cut));
+                await stopped;
+                break;
+            case "a spin that nothing fit":
+                _catalog.Spin = DidNotLand(SpinStatus.NothingFits);
+                await SpinAsync(cut);
+                break;
+            case "a slip in the minutes":
+                _catalog.Spin = DidNotLand(SpinStatus.NotARuntime);
+                await SpinAsync(cut);
+                break;
+            case "Esc in the box":
+                await cut.Find(MinutesBox).KeyDownAsync(Escape);
+                break;
+            default:
+                await SubmitAsync(cut);
+                await cut.Find(LookForBox).KeyDownAsync(Escape);
+                break;
+        }
+
+        await LandAsync(cut);
+
+        Assert.Equal(Hook.MovieId, _catalog.Spins[^1].LastPickId);
+    }
+
+    // UI-6: the busy line from the call until the movie shows, through every title that goes by, with the way out in it.
+    [Fact]
+    public async Task Spin_UntilItLands_SaysItsSpinningAndThatEscStopsIt()
+    {
+        var spun = new TaskCompletionSource<SpinResult>();
+        _catalog.Spin = spun.Task;
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+        Assert.Equal((Spinning, NoMovie), (Prompt(cut), MovieShown(cut)));
+
+        await cut.InvokeAsync(() => spun.SetResult(LandedResult(Hook)));
+
+        for (var title = 1; title < Spinner.ReelLength; title++)
+        {
+            Assert.Equal((Spinning, $"Movie {title} ({1970 + title})"), (Prompt(cut), MovieShown(cut)));
+            await AdvanceAsync(OneSecond);
+        }
+
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        await spin;
+        Assert.Equal(Enumerable.Repeat(Sound.Tick, Spinner.ReelLength), _sounds.Played); // UI-7
+    }
+
+    // Each Enter submits the box again, while Core answers and while the titles go by, and the first spin is still on
+    // its way. It lands as if nothing had been pressed.
+    [Theory]
+    [InlineData("Core answers")]
+    [InlineData("the titles go by")]
+    public async Task Spin_EnterAgainWhileSpinning_SpinsOnce(string during)
+    {
+        var spun = new TaskCompletionSource<SpinResult>();
+        _catalog.Spin = during == "Core answers" ? spun.Task : Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var first = SpinAsync(cut);
+
+        var second = SpinAsync(cut);
+
+        Assert.Single(_catalog.Spins);
+        await cut.InvokeAsync(() => spun.SetResult(LandedResult(Hook)));
+        await RunToTheEndAsync(cut, first);
+        await second;
+        Assert.Equal(LandedOnHook, Prompt(cut));
+        Assert.Equal(Spinner.ReelLength, _sounds.Played.Count);
+    }
+
+    // Nothing else starts until it lands: a search in the middle asks Core nothing, and the spin lands all the same.
+    [Fact]
+    public async Task Submit_WhileSpinning_SearchesNothing()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+
+        var search = SubmitAsync(cut);
+
+        Assert.Empty(_catalog.Searches);
+        await RunToTheEndAsync(cut, spin);
+        await search;
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+    }
+
+    // A scan in the middle is logged and dropped, as during a search. One after it lands gets the screen's dialog, and
+    // the movie stays.
+    [Fact]
+    public async Task Scanned_WhileSpinning_IsIgnoredAndLogged()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+        await AdvanceAsync(OneSecond);
+
+        await ScanAsync(cut, ScanKind.StoreLabel, "RV-00042");
+
+        Assert.Null(_dialogs.Current);
+        AssertLoggedIgnored("Ignored the StoreLabel RV-00042: Ask the Clerk is still busy or a dialog is open");
+        await RunToTheEndAsync(cut, spin);
+        await ScanAsync(cut, ScanKind.StoreLabel, "RV-00042");
+        Assert.NotNull(_dialogs.Current);
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+    }
+
+    // The other way round: Enter in the box starts nothing while Core answers a search, or reads the genres and the
+    // shelves as the screen opens.
+    [Theory]
+    [InlineData("a search")]
+    [InlineData("the genres and the shelves")]
+    public async Task Spin_WhileCoreAnswersSomethingElse_SpinsNothing(string busy)
+    {
+        _catalog.Search = new TaskCompletionSource<SearchResult>().Task;
+        if (busy == "the genres and the shelves")
+        {
+            _catalog.Choices = new TaskCompletionSource<SearchChoices>().Task;
+        }
+
+        var cut = Render<AskTheClerk>();
+        if (busy == "a search")
+        {
+            _ = SubmitAsync(cut);
+        }
+
+        await SpinAsync(cut);
+
+        Assert.Empty(_catalog.Spins);
+    }
+
+    // UI-6: the line names the movie and says what to do next. An unknown year is left out (DATA-3).
+    [Theory]
+    [InlineData(1991, LandedOnHook)]
+    [InlineData(null, "Tonight's movie: Hook. It's on the shelf. Press F1 to check it out, or Enter to spin again.")]
+    public async Task Spin_Landed_NamesTonightsMovieAndSaysWhatToPress(int? year, string line)
+    {
+        _catalog.Spin = Landed(Hook with { Year = year });
+        var cut = Render<AskTheClerk>();
+
+        await LandAsync(cut);
+
+        Assert.Equal(line, Prompt(cut));
+        Assert.Null(_dialogs.Current);
+    }
+
+    // A reel of one is Core's way of saying that only one movie fits, so spinning again would only land on it again.
+    [Fact]
+    public async Task Spin_OnlyOneMovieFits_SaysSoAndLeavesOutSpinningAgain()
+    {
+        _catalog.Spin = Task.FromResult(new SpinResult(SpinStatus.Landed, Hook, [new ReelTitle("Hook", 1991)]));
+        var cut = Render<AskTheClerk>();
+
+        await SpinAsync(cut);
+
+        Assert.Equal("Only Hook (1991) fits. It's on the shelf. Press F1 to check it out.", Prompt(cut));
+        Assert.Equal("Hook (1991)", MovieShown(cut));
+    }
+
+    // Any one of the four could be what nothing fits, so the line says to change one.
+    [Theory]
+    [InlineData("Horror", "", "", false)]
+    [InlineData("", "30", "", false)]
+    [InlineData("", "", "G", false)]
+    [InlineData("", "", "", true)]
+    public async Task Spin_NothingFits_SaysToChangeOneOfTheFour(string genre, string minutes, string rating, bool onAShelf)
+    {
+        _catalog.Spin = DidNotLand(SpinStatus.NothingFits);
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, genre, minutes, rating, onAShelf ? DadsPicks : null);
+
+        await SpinAsync(cut);
+
+        Assert.Equal("Nothing on the shelf fits. Change one of the four, then press Enter.", Prompt(cut));
+        Assert.Null(_dialogs.Current);
+    }
+
+    // With none of the four set, any movie on the shelf fits, so the shelf is empty. Core reads minutes of only spaces
+    // as blank, so that's none set too.
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task Spin_NothingFitsWithNoneOfTheFourSet_SaysTheShelfIsEmpty(string minutes)
+    {
+        _catalog.Spin = DidNotLand(SpinStatus.NothingFits);
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, minutes: minutes);
+
+        await SpinAsync(cut);
+
+        Assert.Equal("The shelf is empty. Press F2 to return a movie, or F4 to add one.", Prompt(cut));
+    }
+
+    // NET-12: a slip in the minutes is the clerk's to fix, so the line says what they take, and the cursor goes there.
+    [Fact]
+    public async Task Spin_NotARuntime_SaysWhatTheMinutesTakeAndPutsTheCursorThere()
+    {
+        _catalog.Spin = DidNotLand(SpinStatus.NotARuntime);
+        var cut = Render<AskTheClerk>();
+        var minutes = ElementId(cut, MinutesBox);
+        await SetTheFourAsync(cut, minutes: "9O");
+
+        await SpinAsync(cut);
+
+        Assert.Equal("The minutes go from 1 to 600, such as 100, or blank.", Prompt(cut));
+        AssertFocusedLast(minutes, focuses: 2);
+        Assert.Null(_dialogs.Current);
+    }
+
+    // The cursor moves once: a redraw as the clerk picks never pulls it back to the minutes from the list they picked in.
+    [Fact]
+    public async Task Change_PickAfterASlipInTheMinutes_LeavesTheCursorWhereTheClerkPutIt()
+    {
+        _catalog.Spin = DidNotLand(SpinStatus.NotARuntime);
+        var cut = Render<AskTheClerk>();
+        await SpinAsync(cut);
+
+        await cut.Find("#ask-the-clerk-genre").ChangeAsync(new ChangeEventArgs { Value = "Horror" });
+
+        JSInterop.VerifyFocusAsyncInvoke(2); // the Look for box as the screen opened, then the minutes
+    }
+
+    // The words a search has for it.
+    [Fact]
+    public async Task Spin_NotARating_SaysToPickOneFromTheList()
+    {
+        _catalog.Spin = DidNotLand(SpinStatus.NotARating);
+        var cut = Render<AskTheClerk>();
+
+        await SpinAsync(cut);
+
+        Assert.Equal(NotARating, Prompt(cut));
+        Assert.Null(_dialogs.Current);
+    }
+
+    // A spin that didn't land picked nothing, so the last one's movie goes, and never sits beside a line that says
+    // nothing fits. The four stay, for the clerk to change one.
+    [Theory]
+    [InlineData(SpinStatus.NothingFits)]
+    [InlineData(SpinStatus.NotARuntime)]
+    [InlineData(SpinStatus.NotARating)]
+    public async Task Spin_DidNotLand_ClearsTheLastMovieAndKeepsTheFour(SpinStatus status)
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, "Horror", "100", "PG", DadsPicks);
+        await LandAsync(cut);
+        _catalog.Spin = DidNotLand(status);
+
+        await SpinAsync(cut);
+
+        Assert.Equal(NoMovie, MovieShown(cut));
+        Assert.Empty(cut.FindAll(".cant-decide img"));
+        Assert.Equal(("Horror", "100", "PG", "2"), TheFour(cut));
+    }
+
+    // OBS-5: as for a search, a status the screen doesn't know is a bug, so it goes to the screen's ErrorBoundary rather
+    // than doing nothing.
+    [Fact]
+    public async Task Spin_CoreAnswersAStatusTheScreenDoesNotKnow_Throws()
+    {
+        _catalog.Spin = DidNotLand((SpinStatus)99);
+        var cut = Render<AskTheClerk>();
+
+        await Assert.ThrowsAsync<UnreachableException>(() => SpinAsync(cut));
+    }
+
+    // UI-3: Esc stops a spin in the middle, from the box or the search. The titles and the ticks stop at once, and
+    // nothing is picked: the line is back to where it started, not to what the spin before it landed on, whose movie is
+    // gone too. Whatever was typed and picked stays, and so does the cursor.
+    [Theory]
+    [InlineData(MinutesBox)]
+    [InlineData(".cant-decide button")]
+    [InlineData(LookForBox)]
+    public async Task KeyDownEscape_WhileTheTitlesGoBy_StopsThemWithNothingPicked(string where)
+    {
+        _catalog.Spin = Landed(Casper);
+        var cut = Render<AskTheClerk>();
+        await FillInAsync(cut, "curtis", "Horror", "1978", "R", DadsPicks);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+        _catalog.Spin = Landed(Hook);
+        var spin = SpinAsync(cut);
+        await AdvanceAsync(OneSecond);
+        Assert.Equal("Movie 2 (1972)", MovieShown(cut));
+        var ticks = _sounds.Played.Count;
+
+        await cut.Find(where).KeyDownAsync(Escape);
+
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        await RunToTheEndAsync(cut, spin);
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(ticks, _sounds.Played.Count);
+        Assert.Equal(("curtis", "Horror", "1978", "R", "2"), Boxes(cut));
+        Assert.Equal(("Comedy", "100", "PG", "7"), TheFour(cut));
+        JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and no other
+    }
+
+    // Core can still answer a spin that Esc stopped, once its movies were read. Whatever it says, nothing is picked, the
+    // line doesn't say it, and the last spin's movie goes all the same.
+    [Theory]
+    [InlineData(SpinStatus.Landed)]
+    [InlineData(SpinStatus.NothingFits)]
+    [InlineData(SpinStatus.NotARuntime)]
+    public async Task KeyDownEscape_WhileCoreSpins_DropsTheAnswerThatStillComes(SpinStatus status)
+    {
+        _catalog.Spin = Landed(Casper);
+        var cut = Render<AskTheClerk>();
+        await LandAsync(cut);
+        var ticks = _sounds.Played.Count;
+        var spun = new TaskCompletionSource<SpinResult>();
+        _catalog.Spin = spun.Task;
+        var spin = SpinAsync(cut);
+
+        await cut.Find(MinutesBox).KeyDownAsync(Escape);
+
+        Assert.True(_catalog.LastToken.IsCancellationRequested);
+        await cut.InvokeAsync(() => spun.SetResult(status == SpinStatus.Landed ? LandedResult(Hook) : new SpinResult(status, null, [])));
+        await spin;
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(ticks, _sounds.Played.Count);
+        JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and not the minutes'
+    }
+
+    // UI-3: with none running, Esc in the box clears the four and the movie, for the clerk to start over in the Look for
+    // box. What's typed and picked in the search stays.
+    [Fact]
+    public async Task KeyDownEscape_InTheCantDecideBox_ClearsItAndPutsTheCursorInTheLookForBox()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var lookFor = ElementId(cut, LookForBox);
+        await FillInAsync(cut, "curtis", "Horror", "1978", "R", DadsPicks);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+
+        await cut.Find(MinutesBox).KeyDownAsync(Escape);
+
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("", "", "", ""), TheFour(cut));
+        Assert.Equal(("curtis", "Horror", "1978", "R", "2"), Boxes(cut));
+        AssertFocusedLast(lookFor, focuses: 2);
+    }
+
+    // Esc in the search starts all of it over, the Can't Decide box too.
+    [Fact]
+    public async Task KeyDownEscape_InTheSearchAfterALanding_ClearsTheCantDecideBoxToo()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        await FillInAsync(cut, "curtis", "Horror", "1978", "R", DadsPicks);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+
+        await cut.Find(LookForBox).KeyDownAsync(Escape);
+
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("", "", "", ""), TheFour(cut));
+        Assert.Equal(("", "", "", "", ""), Boxes(cut));
+    }
+
+    // Not while Core answers a search, in the box as in the search, though a spin has been and gone: there's no spin to
+    // stop, and the search's answer is on its way.
+    [Theory]
+    [InlineData(MinutesBox)]
+    [InlineData(LookForBox)]
+    public async Task KeyDownEscape_WhileSearchingAfterALanding_ClearsNothing(string where)
+    {
+        _catalog.Spin = Landed(Hook);
+        _catalog.Search = new TaskCompletionSource<SearchResult>().Task;
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+        _ = SubmitAsync(cut);
+
+        await cut.Find(where).KeyDownAsync(Escape);
+
+        Assert.False(_catalog.LastToken.IsCancellationRequested);
+        Assert.Equal(("Searching...", "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("Comedy", "100", "PG", "7"), TheFour(cut));
+    }
+
+    // A search that ran takes the box's place, whatever it found. Once Esc clears that search, the box is back, with
+    // nothing set and no movie in it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Submit_Searched_TakesTheCantDecideBoxsPlaceUntilEscClearsIt(bool found)
+    {
+        _catalog.Spin = Landed(Hook);
+        _catalog.Search = found ? Found(Halloween) : Found();
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+
+        await SubmitAsync(cut);
+
+        Assert.Empty(cut.FindAll(".cant-decide"));
+        await cut.Find(LookForBox).KeyDownAsync(Escape);
+        Assert.Single(cut.FindAll(CantDecideBox));
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("", "", "", ""), TheFour(cut));
+    }
+
+    // A search that didn't run has no answer to show, so the box comes back in the hits' place.
+    [Fact]
+    public async Task Submit_DidNotRunAfterHits_BringsTheCantDecideBoxBack()
+    {
+        _catalog.Search = Found(Halloween);
+        var cut = Render<AskTheClerk>();
+        await SubmitAsync(cut);
+        _catalog.Search = DidNotRun(SearchStatus.NotAYear);
+
+        await SubmitAsync(cut);
+
+        Assert.Single(cut.FindAll(CantDecideBox));
+        Assert.Equal(NotAYear, Prompt(cut));
+    }
+
+    // And a box that's there already stays as it was, with tonight's movie in it: the slip was the search's.
+    [Fact]
+    public async Task Submit_DidNotRunAfterALanding_LeavesTheCantDecideBoxAsItWas()
+    {
+        _catalog.Spin = Landed(Hook);
+        _catalog.Search = DidNotRun(SearchStatus.NotAYear);
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+
+        await SubmitAsync(cut);
+
+        Assert.Equal((NotAYear, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("Comedy", "100", "PG", "7"), TheFour(cut));
+    }
+
+    // Leaving in the middle stops it: however long the clock runs on, no tick and no dialog comes after that, and
+    // nothing is raised.
+    [Fact]
+    public async Task Dispose_WhileTheTitlesGoBy_StopsThem()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+        await AdvanceAsync(OneSecond);
+        Assert.Equal(2, _sounds.Played.Count);
+
+        await DisposeComponentsAsync();
+
+        await RunOnAsync();
+        Assert.Equal(2, _sounds.Played.Count);
+        await spin;
+        Assert.Null(_dialogs.Current);
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+        Assert.False(_crashed);
+    }
+
+    [Fact]
+    public async Task Dispose_WhileCoreSpins_CancelsTheSpin()
+    {
+        _catalog.Spin = new TaskCompletionSource<SpinResult>().Task;
+        var cut = Render<AskTheClerk>();
+        _ = SpinAsync(cut);
+
+        await DisposeComponentsAsync();
+
+        Assert.True(_catalog.LastToken.IsCancellationRequested);
+    }
+
+    // ADR-0011: an answer that comes after the clerk left, rather than being cancelled, starts no reel and moves no
+    // cursor. Leaving stopped the spin, so its answer counts for nothing, a status the screen doesn't know among them.
+    [Theory]
+    [InlineData(SpinStatus.Landed)]
+    [InlineData(SpinStatus.NotARuntime)]
+    [InlineData((SpinStatus)99)]
+    public async Task Dispose_SpinAnswersAfterTheClerkLeft_ShowsNothing(SpinStatus status)
+    {
+        var spun = new TaskCompletionSource<SpinResult>();
+        _catalog.Spin = spun.Task;
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+        await DisposeComponentsAsync();
+
+        await Renderer.Dispatcher.InvokeAsync(
+            () => spun.SetResult(status == SpinStatus.Landed ? LandedResult(Hook) : new SpinResult(status, null, [])));
+        await RunOnAsync();
+        await spin;
+
+        Assert.Empty(_sounds.Played);
+        JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and no other
+        Assert.Null(_dialogs.Current);
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
     private static Task<SearchResult> Found(params MovieHit[] hits) =>
         Task.FromResult(new SearchResult(SearchStatus.Searched, hits, MoreMatched: false));
 
     // A search Core didn't run, such as for a year that isn't one.
     private static Task<SearchResult> DidNotRun(SearchStatus status) =>
         Task.FromResult(new SearchResult(status, [], MoreMatched: false));
+
+    // A spin that lands on this movie, after a whole reel of others, each title once, so there's a middle to stop in.
+    private static Task<SpinResult> Landed(SpinPick pick) => Task.FromResult(LandedResult(pick));
+
+    private static SpinResult LandedResult(SpinPick pick) => new(
+        SpinStatus.Landed,
+        pick,
+        [.. Enumerable.Range(1, Spinner.ReelLength - 1).Select(n => new ReelTitle($"Movie {n}", 1970 + n)), new(pick.Title, pick.Year)]);
+
+    // A spin that nothing fit, or that Core didn't run, such as for minutes that aren't.
+    private static Task<SpinResult> DidNotLand(SpinStatus status) => Task.FromResult(new SpinResult(status, null, []));
+
+    // Types and picks the Can't Decide box's four, as the clerk does.
+    private static async Task SetTheFourAsync(
+        IRenderedComponent<AskTheClerk> cut, string genre = "", string minutes = "", string rating = "", ShelfRow? shelf = null)
+    {
+        await cut.Find("#cant-decide-genre").ChangeAsync(new ChangeEventArgs { Value = genre });
+        await cut.Find(MinutesBox).InputAsync(minutes);
+        await cut.Find("#cant-decide-rating").ChangeAsync(new ChangeEventArgs { Value = rating });
+        await cut.Find("#cant-decide-shelf").ChangeAsync(new ChangeEventArgs { Value = shelf?.Id.ToString(CultureInfo.InvariantCulture) ?? "" });
+    }
+
+    // Enter in the Can't Decide box. One that lands on a reel's first title is under way once this returns, and the task
+    // ends once it lands. Nothing here opens a dialog either.
+    private Task SpinAsync(IRenderedComponent<AskTheClerk> cut)
+    {
+        var spin = cut.Find(".cant-decide form").SubmitAsync();
+        Assert.Null(_dialogs.Current?.Message);
+        return spin;
+    }
+
+    // A spin from Enter until it lands.
+    private Task LandAsync(IRenderedComponent<AskTheClerk> cut) => RunToTheEndAsync(cut, SpinAsync(cut));
+
+    // Runs the clock on until a spin that's under way has ended. One that never does fails its test here, rather than
+    // hanging it.
+    private async Task RunToTheEndAsync(IRenderedComponent<AskTheClerk> cut, Task spin)
+    {
+        await RunOnAsync();
+        Assert.NotEqual(Spinning, Prompt(cut));
+        await spin;
+    }
+
+    // Runs the clock on past the end of any reel.
+    private async Task RunOnAsync()
+    {
+        for (var title = 1; title < Spinner.ReelLength; title++)
+        {
+            await AdvanceAsync(OneSecond);
+        }
+    }
+
+    // The end of a gap is posted to the renderer, so this waits for its turn, as CantDecideTests' does. It asks the
+    // renderer itself, which is still there once the clerk has left the screen.
+    private async Task AdvanceAsync(TimeSpan by)
+    {
+        _time.Advance(by);
+        await Renderer.Dispatcher.InvokeAsync(() => { });
+    }
+
+    // The title the Can't Decide box shows: one going by, the movie it landed on, or its question when there's none.
+    private static string MovieShown(IRenderedComponent<AskTheClerk> cut) => cut.Find(".cant-decide-title").TextContent;
+
+    // What the box's four hold, each blank for nothing typed or picked, and a shelf's Id for a shelf.
+    private static (string? Genre, string? Minutes, string? Rating, string? Shelf) TheFour(IRenderedComponent<AskTheClerk> cut) =>
+        (cut.Find("#cant-decide-genre").GetAttribute("value") ?? "",
+            cut.Find(MinutesBox).GetAttribute("value") ?? "",
+            cut.Find("#cant-decide-rating").GetAttribute("value") ?? "",
+            cut.Find("#cant-decide-shelf").GetAttribute("value") ?? "");
 
     // Types in each box and picks from each list, as the clerk does. A list takes its option's value, which is blank
     // for Any, and a shelf's Id for a shelf.
