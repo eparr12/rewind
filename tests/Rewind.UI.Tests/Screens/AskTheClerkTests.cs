@@ -215,7 +215,8 @@ public sealed class AskTheClerkTests : BunitContext
     }
 
     // UI-3: Search is the default button, the form's one submit button, which Enter in a box or a list presses, drawn
-    // with the dark border of a Windows 98 dialog's default. It's the only one drawn so, Spin's box being there or not.
+    // with the dark border of a Windows 98 dialog's default. No other button is drawn so: Spin, in the Can't Decide box,
+    // is a plain one.
     [Fact]
     public void Render_Buttons_SearchIsTheDefault()
     {
@@ -1535,7 +1536,7 @@ public sealed class AskTheClerkTests : BunitContext
     }
 
     // Build Plan 4.3: the Can't Decide box opens with the screen, right under the line, for a clerk with nothing to look
-    // for. The cursor still starts in the Look for box, and the box takes it from there only once it's asked to.
+    // for. The cursor still starts in the Look for box.
     [Fact]
     public void Render_ScreenOpens_ShowsTheCantDecideBoxWithTheCursorInTheLookForBox()
     {
@@ -2149,8 +2150,8 @@ public sealed class AskTheClerkTests : BunitContext
         await cut.Find("#cant-decide-shelf").ChangeAsync(new ChangeEventArgs { Value = shelf?.Id.ToString(CultureInfo.InvariantCulture) ?? "" });
     }
 
-    // Enter in the Can't Decide box. One that lands on a reel's first title is under way once this returns, and the task
-    // ends once it lands. Nothing here opens a dialog either.
+    // Enter in the Can't Decide box. The task ends when the spin does: at once for one that doesn't land or a reel of one
+    // title, and once the clock has run for a longer reel. Nothing here opens a dialog either.
     private Task SpinAsync(IRenderedComponent<AskTheClerk> cut)
     {
         var spin = cut.Find(".cant-decide form").SubmitAsync();
