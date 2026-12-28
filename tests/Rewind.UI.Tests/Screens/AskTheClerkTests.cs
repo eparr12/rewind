@@ -1716,8 +1716,7 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
     }
 
-    // A scan in the middle is logged and dropped, as during a search. One after it lands gets the screen's dialog, and
-    // the movie stays.
+    // A scan in the middle is logged and dropped, as during a search, and the spin lands all the same.
     [Fact]
     public async Task Scanned_WhileSpinning_IsIgnoredAndLogged()
     {
@@ -1731,8 +1730,24 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Null(_dialogs.Current);
         AssertLoggedIgnored("Ignored the StoreLabel RV-00042: Ask the Clerk is still busy or a dialog is open");
         await RunToTheEndAsync(cut, spin);
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+    }
+
+    // Once it has landed, a scan gets the dialog every scan here gets, which leaves the line and the movie as they were.
+    [Fact]
+    public async Task Scanned_AfterALanding_SaysWhichScreenTakesItAndLeavesTheMovie()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        await LandAsync(cut);
+
         await ScanAsync(cut, ScanKind.StoreLabel, "RV-00042");
-        Assert.NotNull(_dialogs.Current);
+
+        var dialog = Assert.IsType<Dialog>(_dialogs.Current);
+        Assert.Equal(
+            "Ask the Clerk doesn't take scans.\n\nPress F1 to check out, F2 to return a movie or F4 to add one, then scan again.",
+            dialog.Message);
+        await cut.InvokeAsync(() => _dialogs.Close(ok: true));
         Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
     }
 
