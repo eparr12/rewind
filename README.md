@@ -116,11 +116,28 @@ Enter or a double-click on a movie opens its shelves in the list's place: a chec
 
 After a save, the line names the shelves the movie is on now, and the cursor goes back to its row. The list isn't searched again, so it stays as the search left it, with the clerk's place in it, even when the movie has just come off the shelf that was searched. Press Enter in the search to see the shelf as it is now.
 
+The **Can't decide?** box picks a movie that's on the shelf now. It's under the line whenever no search's answer is showing: as F3 opens, once Esc clears a search, and after a search that didn't run, such as one for a year that isn't one. A search that runs takes its place, whatever it finds. Click **Spin**, or press Enter in the box, and titles go by for about four seconds, each with a tick, slowing down until they land on tonight's movie. The line then says to press F1 to check it out, or Enter to spin again.
+
+Four limits, alone or together, say what can win, and only movies that fit them go by:
+
+- **Genre:** a movie of that genre.
+- **Minutes, at most:** a movie that runs that long or less, from 1 to 600. 100 lets in a 100-minute movie.
+- **Rating, at most:** a movie with that rating or a milder one. PG lets in G and PG.
+- **Shelf:** a movie on that one of tonight's shelves, which are the ones in the search's list.
+
+A movie whose runtime isn't known never wins while the minutes are set, and one whose rating isn't known never wins while the rating is. Every movie that fits has the same chance, even one in two cases, except that the same one never wins twice running while another fits. F3 remembers the last one only while it's open. When just one movie fits, the spin lands on it at once and the line says so, and when none does, the line says to change one of the four.
+
+Esc stops a spin with nothing picked, and so does leaving F3. While it spins, a search, a scan or another Enter does nothing. Once it has landed, Esc clears the box, and Esc in the search clears both. A spin saves nothing: the movie it lands on is checked out at F1, like any other.
+
 Ask the Clerk takes no scans, with a movie's shelves open or not. A store label, a member card, a snack or a DVD's barcode brings a dialog that says to press F1 to check out, F2 to return a movie or F4 to add one, then scan again. An unknown barcode plays the error chord, as on every screen.
 
 To try it in a Debug build, carry on from Return's: open Ask the Clerk (F3), type `farley` and press Enter. The list shows Tommy Boy, found by Chris Farley's name in its cast, On the shelf. Check it out again at F1, then search again at F3: it says Checked out. Type `78` in the Year box and press Enter, and the line says the year is four digits or blank.
 
 Then put Tommy Boy on the member's Staff Picks: press Esc, type `farley` and press Enter, then press Enter on Tommy Boy. Its shelves open with nothing ticked: any seasonal shelves from the Shelves tab, then the member's Staff Picks, such as Dad's Staff Picks for a member named Dad. Press Tab to the Staff Picks if seasonal shelves come first, tick it with Space and press Enter. The line names the shelf, and the cursor is back on Tommy Boy. Press Esc twice, pick the Staff Picks in the Shelf list and press Enter: Tommy Boy is on it. Press Enter on it, press Tab to the Staff Picks as before, untick it with Space and press Enter: the line says its shelves are none, and Tommy Boy stays in the list until the next search.
+
+Then let Rewind pick. That takes three movies on the shelf, one with its minutes unknown. Scan `RV-00042` at Return (F2), which puts Tommy Boy back. At Intake (F4), type `casper`, press Enter, press Enter on Casper (1995), and scan `RV-00043`. Then click **Can't find it? Enter by hand**, type `Camping Trip` as the title, leave the rest blank, press Enter, and scan `RV-00044`.
+
+Open Ask the Clerk (F3) and click **Spin**: the titles tick by, slow down and land on one of the three. Press Enter a few more times, and it never lands on the same one twice running. Type `100` in the minutes box and press Enter a few times: Camping Trip never goes by, and Casper, which runs 100 minutes, still wins. Pick PG as the rating and press Enter: only Casper fits, since Tommy Boy is PG-13, so it lands at once. Type `10` as the minutes and press Enter: nothing on the shelf fits. Type `9O`, with a letter O, and press Enter: the line says what the minutes take. Press Esc to clear the box, then click **Spin** and press Esc in the middle: the ticks stop at once, and nothing is picked.
 
 ## Close Out
 
