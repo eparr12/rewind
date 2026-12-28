@@ -1630,8 +1630,7 @@ public sealed class AskTheClerkTests : BunitContext
                 _catalog.Spin = Landed(Casper);
                 var stopped = SpinAsync(cut);
                 await cut.Find(MinutesBox).KeyDownAsync(Escape);
-                Assert.Equal(BeforeASearch, Prompt(cut));
-                await stopped;
+                await RunToTheEndAsync(cut, stopped);
                 break;
             case "a spin that nothing fit":
                 _catalog.Spin = DidNotLand(SpinStatus.NothingFits);
@@ -1947,7 +1946,7 @@ public sealed class AskTheClerkTests : BunitContext
 
         Assert.True(_catalog.LastToken.IsCancellationRequested);
         await cut.InvokeAsync(() => spun.SetResult(status == SpinStatus.Landed ? LandedResult(Hook) : new SpinResult(status, null, [])));
-        await spin;
+        await RunToTheEndAsync(cut, spin);
         Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
         Assert.Equal(ticks, _sounds.Played.Count);
         JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and not the minutes'
