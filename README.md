@@ -19,6 +19,8 @@ That's a Debug build, made for trying Rewind without the counter hardware: the s
 
 Rewind keeps its database, backups and logs under one folder: `C:\Rewind`, or the full path in the `Paths__Root` environment variable. `C:\Rewind` is the register's own folder, with the store's real data, so a Debug build refuses it: without `Paths__Root`, it says "Rewind can't start" and closes. Set `Paths__Root` in the same window as `dotnet run`. Visual Studio's Run button sees it only if Visual Studio was started from that window, such as with `devenv Rewind.slnx` in a Developer PowerShell.
 
+While Rewind is open, the PC doesn't go to sleep by itself: Rewind keeps the speakers awake, so no sound comes late ([ADR-0017](docs/adr/0017-sounds-mix-into-one-open-output.md)).
+
 Until the mini PC arrives, the store itself runs from `main` on the development PC, in a window where `Paths__Root` isn't set. Installing tagged releases, as [Release to the register](#release-to-the-register) describes, starts with the mini PC.
 
 ```
@@ -224,7 +226,7 @@ Rewind is laid out for 1024 × 768 (UI-8). On a bigger monitor, set the zoom in 
 
 Rewind writes one log file a day to `C:\Rewind\logs`, such as `rewind-20261023.log`, and deletes each one 30 days later (OBS-2). It logs at Information: starts, Shut Downs, each screen the clerk opens, devices coming and going, each Close Out with what each step came to, and every error with its details. A Close Out step that didn't work has a warning that says why.
 
-To troubleshoot, set the level to Debug in `appsettings.json`, which on the register sits next to `Rewind.Register.exe`. Debug adds detail such as every scan, how long each sound took to start, and every sound that fails to play. Set it back to Information afterwards: the next release's `appsettings.json` replaces the register's anyway.
+To troubleshoot, set the level to Debug in `appsettings.json`, which on the register sits next to `Rewind.Register.exe`. Debug adds detail such as every scan, how long each sound took to start, and every time the output to the speakers fails. Set it back to Information afterwards: the next release's `appsettings.json` replaces the register's anyway.
 
 ```json
 "Log": { "MinimumLevel": "Debug" }

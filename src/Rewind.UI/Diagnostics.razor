@@ -36,7 +36,7 @@
 
     public void Dispose() => Dialogs.Changed -= ThrowAsTheDialogCloses;
 
-    // The chime and the beep overlap only if each sound gets its own output (UI-7).
+    // To hear that the beep neither waits for the chime nor cuts it off (UI-7).
     private void PlayTwoSounds()
     {
         Sounds.Play(Sound.Chime);

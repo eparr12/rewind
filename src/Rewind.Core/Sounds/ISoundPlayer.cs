@@ -11,9 +11,9 @@ public interface ISoundPlayer
 {
     /// <summary>
     /// Starts a sound and returns at once, so sounds can overlap and no caller waits on the
-    /// speakers. The sound begins a moment later, so two sounds started within a few
-    /// milliseconds of each other may begin in either order. A sound that can't play is logged
-    /// and skipped, never thrown: missing speakers never stop a sale (GEN-7).
+    /// speakers. The sound begins a moment later, and sounds begin in the order they were
+    /// started. A sound that can't play is logged and skipped, never thrown: missing speakers
+    /// never stop a sale (GEN-7).
     /// </summary>
     void Play(Sound sound);
 }

@@ -66,13 +66,9 @@
     // The longest runtime Core takes, 600 minutes, is three digits, as in the hand-entry form (SEC-5).
     private const int MinutesLength = 3;
 
-    // The reel's clock, made for the 22 titles of Spinner.ReelLength, which go by in about 4.3 seconds.
+    // The reel's clock, made for the 22 titles of Spinner.ReelLength, which go by in about 3.8 seconds.
 
-    // How long the first title holds. Speakers that have been quiet take about this long to wake (ADR-0004), so with
-    // less, a spin's first ticks could all come out at once.
-    private static readonly TimeSpan FirstHold = TimeSpan.FromMilliseconds(600);
-
-    // The gap between titles at full speed: ten ticks a second, the pace ADR-0004 tested the sound player at.
+    // The gap between titles at full speed: ten ticks a second, the pace ADR-0017 tested the sound player at.
     private static readonly TimeSpan FastestGap = TimeSpan.FromMilliseconds(100);
 
     // The gaps it slows down over before it lands, each this many times as long as the one before.
@@ -216,11 +212,6 @@
     // reel lands on it.
     private static TimeSpan GapAfter(int place, int titles)
     {
-        if (place == 0)
-        {
-            return FirstHold;
-        }
-
         var gapsLeft = titles - 1 - place; // this one among them
         return gapsLeft > SlowingGaps
             ? FastestGap
