@@ -473,6 +473,25 @@ public sealed class CantDecideTests : BunitContext
         Assert.Empty(_spins);
     }
 
+    // While the screen shows a member's watch log in its place, the box is out of sight but still in the page, so it's as
+    // it was once it's shown again: the four limits, and the movie it landed on.
+    [Fact]
+    public async Task Render_HiddenThenShownAgain_KeepsTheLimitsAndTheMovie()
+    {
+        var cut = RenderBox();
+        Assert.False(cut.Find(".cant-decide").HasAttribute("hidden")); // in sight unless the screen says otherwise
+        await SetLimitsAsync(cut, "Horror", "100", "R", DadsPicks);
+        Land(cut);
+
+        cut.Render(parameters => parameters.Add(p => p.Hidden, true));
+
+        Assert.True(cut.Find(".cant-decide").HasAttribute("hidden"));
+        cut.Render(parameters => parameters.Add(p => p.Hidden, false));
+        Assert.False(cut.Find(".cant-decide").HasAttribute("hidden"));
+        AssertShowsHalloween(cut);
+        Assert.Equal(["Horror", "100", "R", "2"], LimitsShown(cut));
+    }
+
     // For a spin that doesn't land, so no movie sits beside a line that says nothing fits. The clerk changes a limit
     // and spins again, so the four stay.
     [Fact]

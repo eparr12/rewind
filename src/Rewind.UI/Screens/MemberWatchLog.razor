@@ -1,0 +1,67 @@
+@* A member's own watch log (Build Plan 4.4): everything one person has watched, which Ask the Clerk opens in the Can't
+   Decide box's place, in a 98.css list. Each viewing has a row of its own, so a movie they watched twice is there twice:
+   its night, the movie and its year, and their stars, in the order Core gives them, newest night first. The screen's line
+   says whose it is and how many there are. As in a movie's watch log, the list is only for reading: no row is picked or
+   highlighted, and Enter in it does nothing. It opens with the cursor in it, so the arrow keys, Page Up, Page Down, Home
+   and End scroll it at once: its table isn't one of 98.css's interactive ones, so keyboard.js leaves them to the browser.
+   Esc stops here, as the Shelves form's does, and the screen closes the list. That only stops Blazor's handlers, so
+   keyboard.js still hears F1 to F5. The list asks Core nothing: the screen reads the watch log. *@
+<div class="sunken-panel member-watch-log" tabindex="0" @ref="_list" @onkeydown="OnKeyDownAsync" @onkeydown:stopPropagation="true">
+    <table>
+        <thead>
+            <tr>
+                <th>Night</th>
+                <th>Movie</th>
+                <th>Stars</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var viewing in Viewings)
+            {
+                <tr>
+                    <td>@LongDate.Of(viewing.Night)</td>
+                    <td>@MovieTitle.WithYear(viewing.Title, viewing.Year)</td>
+                    <td>@Said(viewing.Stars)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private ElementReference _list;
+
+    /// <summary>
+    /// The member's watch log, from <see cref="IWatchHistory.OfMemberAsync"/>, with a row for each viewing in the order
+    /// given. The screen shows a new list for each log it opens, under a new key, so each starts at the top with the
+    /// cursor in it. For someone who hasn't watched anything, the screen shows no list: its line says so.
+    /// </summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MemberViewing> Viewings { get; set; } = [];
+
+    /// <summary>Called when the clerk presses Esc in the list, so the screen can close it.</summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
+
+    // UI-3: the keys that scroll it work at once, without a click on it first.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _list.FocusAsync();
+        }
+    }
+
+    // UI-3: Esc is the screen's to answer.
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+        }
+    }
+
+    // As in a movie's watch log: no stars at all would look like a mistake if the cell were blank, and "No stars" like a
+    // bad score.
+    private static string Said(int? stars) => stars is { } given ? Stars.InWords(given) : "Didn't say";
+}

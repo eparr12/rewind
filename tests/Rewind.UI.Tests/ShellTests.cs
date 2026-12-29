@@ -47,6 +47,7 @@ public sealed class ShellTests : BunitContext
     private readonly FakeCloseOutRegister _closeOut = new();
     private readonly FakeCatalogSearch _catalog = new();
     private readonly FakeDisplayShelves _shelves = new();
+    private readonly FakeWatchHistory _history = new();
     private readonly ListLogger<Shell> _shellLog = new();
     private readonly ListLogger<ErrorHub> _errorLog = new();
     private readonly CountingBoundaryLogger _boundaryLog = new();
@@ -78,6 +79,7 @@ public sealed class ShellTests : BunitContext
         Services.AddSingleton<ICloseOutRegister>(_closeOut);
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
+        Services.AddSingleton<IWatchHistory>(_history);
         Services.AddSingleton<TimeProvider>(new FakeTimeProvider()); // a spin's titles would take four real seconds (TEST-4)
         Services.AddSingleton(Options.Create(new RewindPaths()));
 
@@ -955,6 +957,47 @@ public sealed class ShellTests : BunitContext
         Assert.Same(checkout, cut.FindComponent<Checkout>().Instance);
     }
 
+    // UI-6: a read of a member's watch log that fails while F3 is open goes to the screen's ErrorBoundary: the error
+    // dialog, then Checkout.
+    [Fact]
+    public async Task ClickShow_AskTheClerksReadOfAWatchLogFails_ShowsErrorDialogThenCheckout()
+    {
+        _history.Reading = Task.FromException<IReadOnlyList<MemberViewing>>(new InvalidOperationException("The read failed."));
+        var cut = await RenderAskTheClerkWithAMemberAsync();
+
+        var show = PressShowOnAskTheClerk(cut);
+
+        Assert.Equal(GoesBackToCheckout, _dialogs.Current?.Message);
+        Assert.Equal(1, _boundaryLog.Count);
+        Assert.Empty(_errorLog.Entries);
+        await CloseDialogAsync(cut);
+        await show;
+        Assert.True(cut.HasComponent<Checkout>());
+    }
+
+    // UI-11, OBS-5: #83's route, for the read of a member's watch log. One that fails after the clerk went to Checkout
+    // goes to ErrorHub, which logs it once and shows the error dialog, and Checkout stays open.
+    [Fact]
+    public async Task OnFunctionKey_F1WhileAskTheClerkReadsAWatchLog_ReportsALateFailureToErrorHub()
+    {
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var cut = await RenderAskTheClerkWithAMemberAsync();
+        var show = PressShowOnAskTheClerk(cut);
+        await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F1"));
+        var checkout = cut.FindComponent<Checkout>().Instance;
+
+        await cut.InvokeAsync(() => reading.SetException(new InvalidOperationException("The read failed.")));
+        await show;
+        await cut.InvokeAsync(() => { });
+
+        Assert.Equal(["Unhandled exception from AskTheClerk; reported to the shell"], _errorLog.Entries.Select(entry => entry.Message));
+        Assert.Equal(0, _boundaryLog.Count);
+        Assert.Equal(GoesBackToCheckout, _dialogs.Current?.Message);
+        await CloseDialogAsync(cut);
+        Assert.Same(checkout, cut.FindComponent<Checkout>().Instance);
+    }
+
     // UI-6: a save of a movie's shelves that fails while F3 is open goes to the screen's ErrorBoundary too.
     [Fact]
     public async Task ClickSave_AskTheClerksSaveOfAMoviesShelvesFails_ShowsErrorDialogThenCheckout()
@@ -1134,6 +1177,19 @@ public sealed class ShellTests : BunitContext
     // Save in the movie's shelves.
     private static Task PressSaveOnTheShelves(IRenderedComponent<Shell> cut) =>
         cut.FindAll(".movie-shelves button").Single(button => button.TextContent == "Save").ClickAsync(new MouseEventArgs());
+
+    // The shell on F3, with one member in the names.
+    private async Task<IRenderedComponent<Shell>> RenderAskTheClerkWithAMemberAsync()
+    {
+        _catalog.Choices = Task.FromResult(new SearchChoices([], [], [new MemberRow(7, "Dad", "MEM-001", IsActive: true)]));
+        var cut = Render<Shell>();
+        await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F3"));
+        return cut;
+    }
+
+    // Show, beside the names on F3, which opens the member's watch log once Core has read it.
+    private static Task PressShowOnAskTheClerk(IRenderedComponent<Shell> cut) =>
+        cut.Find(".ask-the-clerk-names button").ClickAsync(new MouseEventArgs());
 
     // The shell with one case on an open sale, scanned as the scanner would scan it.
     private async Task<IRenderedComponent<Shell>> RenderWithASaleAsync()

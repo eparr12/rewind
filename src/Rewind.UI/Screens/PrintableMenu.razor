@@ -1,5 +1,3 @@
-@using System.Globalization
-
 @* The concession menu at its true size, in CSS inches (Build Plan 3.1): the store's prices, then a line for
    each snack on sale with its price and its barcode, and the day it was printed. It's a table, so a menu too
    long for one sheet goes on to a second, and the heading and the date print on each, as a table's head and
@@ -19,7 +17,7 @@
             </thead>
             <tfoot>
                 <tr>
-                    <td class="menu-date" colspan="3">Printed @menu.Date.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)</td>
+                    <td class="menu-date" colspan="3">Printed @LongDate.Of(menu.Date)</td>
                 </tr>
             </tfoot>
             <tbody>
