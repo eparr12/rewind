@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Rewind.Core;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
@@ -77,7 +78,7 @@ public sealed class ShellTests : BunitContext
         Services.AddSingleton<ICloseOutRegister>(_closeOut);
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
-        Services.AddSingleton(TimeProvider.System);
+        Services.AddSingleton<TimeProvider>(new FakeTimeProvider()); // a spin's titles would take four real seconds (TEST-4)
         Services.AddSingleton(Options.Create(new RewindPaths()));
 
         // On its first render, the shell imports keyboard.js and starts its F-key listener, and
@@ -824,6 +825,48 @@ public sealed class ShellTests : BunitContext
 
         await cut.InvokeAsync(() => searched.SetException(new InvalidOperationException("The search failed.")));
         await search;
+        await cut.InvokeAsync(() => { });
+
+        Assert.Equal(["Unhandled exception from AskTheClerk; reported to the shell"], _errorLog.Entries.Select(entry => entry.Message));
+        Assert.Equal(0, _boundaryLog.Count);
+        Assert.Equal(GoesBackToCheckout, _dialogs.Current?.Message);
+        await CloseDialogAsync(cut);
+        Assert.Same(checkout, cut.FindComponent<Checkout>().Instance);
+    }
+
+    // UI-6: a spin that fails while F3 is open goes the same way as a search: the error dialog, then Checkout.
+    [Fact]
+    public async Task Submit_AskTheClerksSpinFails_ShowsErrorDialogThenCheckout()
+    {
+        _catalog.Spin = Task.FromException<SpinResult>(new InvalidOperationException("The spin failed."));
+        var cut = Render<Shell>();
+        await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F3"));
+        var spin = cut.Find(".cant-decide form").SubmitAsync();
+
+        Assert.Equal(GoesBackToCheckout, _dialogs.Current?.Message);
+        Assert.Equal(1, _boundaryLog.Count);
+        Assert.Empty(_errorLog.Entries);
+        await CloseDialogAsync(cut);
+        await spin;
+        Assert.True(cut.HasComponent<Checkout>());
+    }
+
+    // UI-11, OBS-5: #83's route, for a spin. It waits in the busy line on a token of its own, and one that fails after
+    // the clerk went to Checkout still goes to ErrorHub, which logs it once and shows the error dialog, and Checkout
+    // stays open.
+    [Fact]
+    public async Task OnFunctionKey_F1WhileAskTheClerkSpins_ReportsALateFailureToErrorHub()
+    {
+        var spun = new TaskCompletionSource<SpinResult>();
+        _catalog.Spin = spun.Task;
+        var cut = Render<Shell>();
+        await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F3"));
+        var spin = cut.Find(".cant-decide form").SubmitAsync();
+        await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F1"));
+        var checkout = cut.FindComponent<Checkout>().Instance;
+
+        await cut.InvokeAsync(() => spun.SetException(new InvalidOperationException("The spin failed.")));
+        await spin;
         await cut.InvokeAsync(() => { });
 
         Assert.Equal(["Unhandled exception from AskTheClerk; reported to the shell"], _errorLog.Entries.Select(entry => entry.Message));

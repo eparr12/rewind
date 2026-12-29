@@ -6,7 +6,7 @@
 @inject IDisplayShelves Shelves
 @inject ILogger<AskTheClerk> Logger
 
-@* F3 Ask the Clerk (Build Plans 4.1 and 4.2): the clerk types part of a title, a name from the cast or the director,
+@* F3 Ask the Clerk (Build Plans 4.1 to 4.3): the clerk types part of a title, a name from the cast or the director,
    or a year, or picks a genre, a rating or one of tonight's shelves, or any of them together, and Enter searches the
    catalog. The movies it found go in the list under the search, each saying whether a case of it is on the shelf.
    The list takes the room left under the search, so a bigger screen shows more of it. Enter or a double-click on a
@@ -15,8 +15,12 @@
    does. Esc in the shelves closes them, with nothing saved. Esc on the list puts the cursor back in the Look for box,
    which keeps what was typed, with the cursor where it was, after the text, so typing adds to it. A second Esc, in
    the search, clears it, to start a new search. Every Enter in the search searches: a text box submits the form by
-   itself, and keyboard.js has Enter in a list do the same. The search, what it found and the open shelves live in
-   these fields (ADR-0003), so leaving the screen loses them, and only Save in the shelves saves anything. *@
+   itself, and keyboard.js has Enter in a list do the same. While no search has an answer to show, the Can't Decide
+   box is where the list goes, for a clerk with nothing to look for: Spin picks a movie that's on the shelf, and the
+   line names it. Esc stops a spin, and with none running, Esc in the box clears it. The search, what it found, the
+   open shelves and the movie the last spin landed on live in these fields (ADR-0003), and the box's four limits and
+   the movie it shows live in the box's, so leaving the screen loses them all, and only Save in the shelves saves
+   anything. *@
 <div class="ask-the-clerk">
     @* Esc is the form's: the list sits outside it, so Esc on the list never clears the search. While a movie's
        shelves are open, the search ignores the mouse and Tab, as the shell's screen does behind a dialog, so the
@@ -64,6 +68,12 @@
            its place, so the cursor can go back to the movie's row. *@
         <MovieHits @key="_searchesRun" @ref="_list" Hits="found.Hits" Hidden="ShelvesOpen" OnPick="OpenShelvesAsync" OnEscape="BackToTheBox" />
     }
+    else
+    {
+        @* It goes once a search has an answer to show, and Esc in that search brings a new one, with nothing set and no
+           movie in it. *@
+        <CantDecide @ref="_spinner" Genres="_choices.Genres" Shelves="_choices.Shelves" OnSpin="SpinAsync" OnEscape="OnSpinnerEscape" />
+    }
     @if (_openShelves is { } open)
     {
         @* Keyed by opening, which has a record of its own: the form ticks the shelves the movie sits on once, as it
@@ -77,7 +87,12 @@
     // A year is four digits, as in the hand-entry form.
     private const int YearLength = 4;
 
-    private const string BeforeASearch = "Type part of a title or a name, type a year, or pick a genre, a rating or a shelf, then press Enter.";
+    // Before a search or a spin, and once Esc has cleared or stopped one.
+    private const string BeforeASearch =
+        "Type part of a title or a name, type a year, or pick a genre, a rating or a shelf, then press Enter. Can't decide? Press Spin.";
+
+    // For a rating Core doesn't know, from a search or a spin. Neither list can send one, but Core says so if one did.
+    private const string PickARating = "Pick a rating from the list, or Any.";
 
     private const string TickTheShelves = "Tick or untick a shelf with Space, then press Enter to save, or Esc to cancel.";
 
@@ -101,6 +116,9 @@
     // shelves just closed.
     private bool _cursorToTheRow;
 
+    // Whether the cursor goes to the Can't Decide box's minutes once the screen has drawn: after a slip in them.
+    private bool _cursorToTheMinutes;
+
     // The four boxes and the Shelf list, just as the clerk typed and picked them. Any is blank, which Core reads as
     // nothing picked, and a shelf is its Id, as its choice in the list holds it.
     private string _text = "";
@@ -109,7 +127,8 @@
     private string _rating = "";
     private string _shelf = "";
 
-    // What the Genre and Shelf lists hold after Any, in Core's order, read once, as the screen opens. Nothing until then.
+    // What the Genre and Shelf lists hold after Any, the search's and the Can't Decide box's alike, in Core's order,
+    // read once, as the screen opens. Nothing until then.
     private SearchChoices _choices = new([], []);
 
     // What the last search that ran found, until the next search or Esc in the search. Null before the first.
@@ -132,9 +151,20 @@
     // while they're closed.
     private OpenShelves? _openShelves;
 
-    // What the line says in place of what the last search found, until the next search, Esc or the next movie's
-    // shelves: what to fix, for a search that didn't run, such as the year, or the shelves a movie is on, once
-    // they're saved.
+    // The Can't Decide box, or the last one there was, once a search's list has taken its place. Null until the screen
+    // first draws.
+    private CantDecide? _spinner;
+
+    // Esc stops a running spin through this. Null when no spin is running.
+    private CancellationTokenSource? _stopSpin;
+
+    // The Id of the movie the last spin landed on, for the next one to pass over while another fits. Null before the
+    // first. Only a landing changes it, so it outlasts a spin that was stopped or that nothing fit, and Esc.
+    private int? _lastPickId;
+
+    // What the line says in place of what the last search found, until the next search or spin, Esc or the next
+    // movie's shelves: what to fix, for a search or a spin that didn't run, such as the year, what a spin came to, or
+    // the shelves a movie is on, once they're saved.
     private string? _notice;
 
     // Whether a movie's shelves are open, which puts the list out of sight and the search out of reach.
@@ -184,10 +214,10 @@
     // The shelf picked in the Shelf list, or null for Any.
     private ShelfRow? PickedShelf => _shelf == "" ? null : _choices.Shelves.Single(shelf => Choice(shelf) == _shelf);
 
-    // One call to Core, as the screen opens, for what both lists hold (ARCH-5). It waits in the busy line, as a search
-    // does, so a read that fails after the clerk has left goes to ErrorHub, rather than closing the screen they went to
-    // (#97). It's the only one, so a shelf that comes into season while the screen is open is in the list the next time
-    // F3 opens.
+    // One call to Core, as the screen opens, for what the genre and shelf lists hold (ARCH-5), the search's and the
+    // Can't Decide box's alike. It waits in the busy line, as a search does, so a read that fails after the clerk has
+    // left goes to ErrorHub, rather than closing the screen they went to (#97). It's the only one, so a shelf that
+    // comes into season while the screen is open is in the lists the next time F3 opens.
     protected override async Task OnInitializedAsync()
     {
         if (await WhileBusyAsync("Reading the genres and shelves...", Catalog.ChoicesAsync, Closing) is { } choices)
@@ -196,9 +226,9 @@
         }
     }
 
-    // UI-3: the cursor starts in the Look for box, so the clerk can just type, and goes where a search or Esc sends
-    // it, or back to the movie's row once its shelves close. Only once the screen has drawn, so an answer that comes
-    // after the clerk left moves nothing.
+    // UI-3: the cursor starts in the Look for box, so the clerk can just type, and goes where a search, a spin or Esc
+    // sends it, or back to the movie's row once its shelves close. Only once the screen has drawn, so an answer that
+    // comes after the clerk left moves nothing.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         var box = firstRender ? _textBox : _cursorTo;
@@ -214,6 +244,13 @@
         {
             await list.FocusHighlightedRowAsync();
         }
+
+        var toTheMinutes = _cursorToTheMinutes ? _spinner : null;
+        _cursorToTheMinutes = false;
+        if (toTheMinutes is { } spinner)
+        {
+            await spinner.FocusMinutesAsync();
+        }
     }
 
     // A scan has no place here, so each kind gets the same dialog, saying where it goes, with the shelves open or not.
@@ -225,8 +262,8 @@
             return;
         }
 
-        // One thing at a time, as on Return: a scan while Core answers, or while a dialog waits for an answer,
-        // would start something new in the middle of it.
+        // One thing at a time, as on Return: a scan while Core answers, while a spin runs, or while a dialog waits
+        // for an answer, would start something new in the middle of it.
         if (Busy || DialogOpen)
         {
             LogScanIgnored(Logger, scan.Kind, scan.Code);
@@ -239,7 +276,7 @@
     // Enter in any box or list, or the Search button: one call to Core for each search (ARCH-5), with the four boxes
     // and the Shelf list as they are. The boxes only cap what fits (SEC-5), and Core reads what was typed. Any in the
     // Shelf list searches every movie, whether it sits on a shelf or not. A second Enter while it searches is ignored,
-    // since the first one's answer is on its way.
+    // since the first one's answer is on its way, and so is one while a spin runs.
     private async Task SearchAsync()
     {
         if (Busy)
@@ -267,7 +304,7 @@
                 _cursorTo = _yearBox;
                 return;
             case { Status: SearchStatus.NotARating }:
-                DidNotRun("Pick a rating from the list, or Any."); // the list can't send one, but Core says so if it did
+                DidNotRun(PickARating);
                 return;
             default:
                 // OBS-5: Core answers with a status above, so any other is a bug, such as one Core gained later.
@@ -282,12 +319,98 @@
         _notice = notice;
     }
 
-    // UI-3: Esc in the search clears it, with the three lists back on Any and the hits gone, and the cursor goes back
-    // to the Look for box. Not while Core answers: the search's answer would land on a search that had been cleared.
+    // Spin, or Enter in any of the box's four: one call to Core for each spin (ARCH-5), with the four just as they were
+    // typed and picked, and the last pick. A second Enter while it spins is ignored, so one spin runs at a time. The
+    // line starts over first, so that's where it goes back to when the spin is stopped.
+    private async Task SpinAsync(CantDecide.Limits limits)
+    {
+        if (Busy || _spinner is not { } spinner)
+        {
+            return;
+        }
+
+        _notice = null;
+        var spin = await StoppableSpinAsync(spinner, limits);
+        switch (spin)
+        {
+            case null:
+                spinner.ClearMovie(); // Esc stopped it, or the clerk left the screen: nothing is picked
+                return;
+            case { Status: SpinStatus.Landed, Pick: { } pick }:
+                _lastPickId = pick.MovieId;
+                _notice = LandedOn(pick, isTheOnlyOne: spin.Reel.Count == 1);
+                return;
+            case { Status: SpinStatus.NothingFits }:
+                DidNotLand(spinner, NoneSet(limits)
+                    ? "The shelf is empty. Press F2 to return a movie, or F4 to add one."
+                    : "Nothing on the shelf fits. Change one of the four, then press Enter.");
+                return;
+            case { Status: SpinStatus.NotARuntime }:
+                DidNotLand(spinner, "The minutes go from 1 to 600, such as 100, or blank.");
+                _cursorToTheMinutes = true;
+                return;
+            case { Status: SpinStatus.NotARating }:
+                DidNotLand(spinner, PickARating);
+                return;
+            default:
+                // OBS-5, as for a search.
+                throw new UnreachableException($"Spinning for a movie came back {spin.Status}.");
+        }
+    }
+
+    // The spin and its reel, which Esc or leaving the screen stops. Null when either did. Both wait in the busy line,
+    // so nothing else starts until it lands.
+    private async Task<SpinResult?> StoppableSpinAsync(CantDecide spinner, CantDecide.Limits limits)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Closing);
+        _stopSpin = stop;
+        try
+        {
+            return await WhileBusyAsync(
+                "Spinning... Press Esc to stop.", token => SpinAndRunReelAsync(spinner, limits, token), stop.Token);
+        }
+        finally
+        {
+            _stopSpin = null;
+        }
+    }
+
+    // One call to Core, then its titles going by in the box when it landed. Core can still answer a spin that was
+    // stopped once its movies were read, so an answer that comes after the stop counts as stopped, whatever it says.
+    private async Task<SpinResult> SpinAndRunReelAsync(CantDecide spinner, CantDecide.Limits limits, CancellationToken token)
+    {
+        var spin = await Catalog.SpinAsync(
+            limits.Genre, limits.MostMinutes, limits.HighestRating, limits.ShelfId, _lastPickId, token);
+        token.ThrowIfCancellationRequested();
+        if (spin.Status == SpinStatus.Landed)
+        {
+            await spinner.RunReelAsync(spin, token);
+        }
+
+        return spin;
+    }
+
+    // A spin that didn't land picked nothing, so the last one's movie goes, and the line says what to do. The four stay
+    // as they are, to change one.
+    private void DidNotLand(CantDecide spinner, string notice)
+    {
+        spinner.ClearMovie();
+        _notice = notice;
+    }
+
+    // UI-3: Esc in the search clears it, with the three lists back on Any and the hits gone, and clears the Can't Decide
+    // box too, and the cursor goes back to the Look for box. While a spin runs, Esc stops it instead and clears nothing.
+    // Not while Core answers a search: the answer would land on a search that had been cleared.
     private void OnSearchKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key != "Escape" || Busy)
+        if (e.Key != "Escape")
         {
+            return;
+        }
+
+        if (Busy)
+        {
+            _stopSpin?.Cancel();
             return;
         }
 
@@ -297,6 +420,27 @@
         _rating = "";
         _shelf = "";
         _found = null;
+        ClearSpinner();
+    }
+
+    // Esc in the Can't Decide box stops a running spin, as it does in the search. With none running, it clears the box
+    // alone, and what's typed in the search stays.
+    private void OnSpinnerEscape()
+    {
+        if (Busy)
+        {
+            _stopSpin?.Cancel();
+            return;
+        }
+
+        ClearSpinner();
+    }
+
+    // The box is back to how it opened, its four limits and its movie, with the line back to where it started and the
+    // cursor in the Look for box.
+    private void ClearSpinner()
+    {
+        _spinner?.Clear();
         _notice = null;
         _cursorTo = _textBox;
     }
@@ -383,6 +527,24 @@
         };
         return $"Shelves for {MovieTitle.WithYear(movie.Title, movie.Year)}: {names}.";
     }
+
+    // Such as "Tonight's movie: Hook (1991). It's on the shelf. Press F1 to check it out, or Enter to spin again.",
+    // which leaves out the spin again when it would only land on the same movie.
+    private static string LandedOn(SpinPick pick, bool isTheOnlyOne)
+    {
+        var movie = MovieTitle.WithYear(pick.Title, pick.Year);
+        return isTheOnlyOne
+            ? $"Only {movie} fits. It's on the shelf. Press F1 to check it out."
+            : $"Tonight's movie: {movie}. It's on the shelf. Press F1 to check it out, or Enter to spin again.";
+    }
+
+    // Whether none of the box's four is set, so a spin that nothing fits means nothing is on the shelf. Core reads a
+    // limit of only spaces as blank, so the screen does too.
+    private static bool NoneSet(CantDecide.Limits limits) =>
+        string.IsNullOrWhiteSpace(limits.Genre)
+        && string.IsNullOrWhiteSpace(limits.MostMinutes)
+        && string.IsNullOrWhiteSpace(limits.HighestRating)
+        && limits.ShelfId is null;
 
     // Such as "1 movie" or "3 movies".
     private static string Movies(int count) => count == 1 ? "1 movie" : $"{count} movies";

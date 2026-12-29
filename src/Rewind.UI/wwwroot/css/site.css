@@ -537,11 +537,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* F3 Ask the Clerk (Build Plans 4.1 and 4.2): the search, a line saying what it found or what to do, then
+/* F3 Ask the Clerk (Build Plans 4.1 to 4.3): the search, a line saying what it found or what to do, then
    the list, which takes the room left under them, so a bigger screen shows more rows. A movie's shelves
-   open in the list's place, which is room enough for them at zoom 2. The list scrolls inside its panel,
-   and the screen never does (UI-8). Only Ask the Clerk's window body is as tall as the shell's panel:
-   every other screen's is as tall as what it holds, so the panel scrolls to its last line. */
+   open in the list's place, and the Can't Decide box is there while there's no list, which is room enough
+   for either at zoom 2. The list scrolls inside its panel, and the screen never does (UI-8). Only Ask the
+   Clerk's window body is as tall as the shell's panel: every other screen's is as tall as what it holds,
+   so the panel scrolls to its last line. */
 .shell-panel:has(> .window-body > .ask-the-clerk) > .window-body {
   height: calc(100% - 16px); /* 98.css's 8px margins */
 }
@@ -555,6 +556,11 @@ body {
 /* The list's panel scrolls (98.css), so the list can shrink below its rows' height without a min-height. */
 .ask-the-clerk > .movie-hits-list {
   flex: 1;
+}
+
+/* The line can name a movie, so a title with no space in it breaks anywhere, as in the list (UI-8). */
+.ask-the-clerk-prompt {
+  overflow-wrap: anywhere;
 }
 
 #ask-the-clerk-text {
