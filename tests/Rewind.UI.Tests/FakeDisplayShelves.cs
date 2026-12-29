@@ -8,8 +8,8 @@ namespace Rewind.UI.Tests;
 /// and saves each change as it was asked for, reading each day as a number, unless the test gives an answer of its
 /// own, such as a day that isn't one, which can be a task that hasn't finished. A shelf it saves is in season when its
 /// season holds <see cref="Tonight"/>. It records each change it's asked for, with the boxes as typed and the months as
-/// picked. Ask the Clerk's two calls answer only what the test gives them, none until it does, and are recorded too. It
-/// throws for tonight's shelves, which no screen asks this service for.
+/// picked. Ask the Clerk's save of a movie's shelves answers only what the test gives it, none until it does, and is
+/// recorded too. It throws for tonight's shelves and for a movie's, which no screen asks this service for.
 /// </summary>
 internal sealed class FakeDisplayShelves : IDisplayShelves
 {
@@ -40,18 +40,14 @@ internal sealed class FakeDisplayShelves : IDisplayShelves
     /// <summary>What a deactivation or a reactivation answers instead of saving, such as a save that hasn't finished.</summary>
     public Task<SeasonalShelfChange>? Activating { get; set; }
 
-    /// <summary>What a read of a movie's shelves answers. None until a test says otherwise.</summary>
-    public Task<IReadOnlyList<MovieShelfRow>> ListingMovieShelves { get; set; } = Task.FromResult<IReadOnlyList<MovieShelfRow>>([]);
-
     /// <summary>
     /// What a save of a movie's shelves answers, as Core gives them once saved. None until a test says otherwise.
     /// </summary>
     public Task<IReadOnlyList<MovieShelfRow>> SettingMovieShelves { get; set; } = Task.FromResult<IReadOnlyList<MovieShelfRow>>([]);
 
     /// <summary>
-    /// Each change asked for, and each movie whose shelves were read, oldest first, with what was typed in quotes, each
-    /// month as its number and shelves' Ids in brackets, such as "Add 'Halloween' 10 '1' 10 '31'", "ListMovieShelves 7"
-    /// or "SetMovieShelves 7 [1, 3]".
+    /// Each change asked for, oldest first, with what was typed in quotes, each month as its number and shelves' Ids in
+    /// brackets, such as "Add 'Halloween' 10 '1' 10 '31'" or "SetMovieShelves 7 [1, 3]".
     /// </summary>
     public IReadOnlyList<string> Calls => _calls;
 
@@ -97,17 +93,13 @@ internal sealed class FakeDisplayShelves : IDisplayShelves
         return Activating ?? Saved(Find(shelfId) with { IsActive = isActive });
     }
 
-    // ARCH-5: Ask the Clerk has tonight's shelves from the catalog search, in the one call it makes as it opens, so a
-    // screen that asked for them here would be making a second.
+    // ARCH-5: Ask the Clerk has tonight's shelves from the catalog search, in the one call it makes as it opens, and a
+    // movie's in the one that opens the movie, so a screen that asked for either here would be making a second.
     public Task<IReadOnlyList<ShelfRow>> ListTonightsAsync(CancellationToken cancellationToken) =>
         throw new InvalidOperationException("A screen asked the shelves' service for tonight's shelves.");
 
-    public Task<IReadOnlyList<MovieShelfRow>> ListMovieShelvesAsync(int movieId, CancellationToken cancellationToken)
-    {
-        _tokens.Add(cancellationToken);
-        _calls.Add($"ListMovieShelves {movieId}");
-        return ListingMovieShelves;
-    }
+    public Task<IReadOnlyList<MovieShelfRow>> ListMovieShelvesAsync(int movieId, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("A screen asked the shelves' service for a movie's shelves.");
 
     public Task<IReadOnlyList<MovieShelfRow>> SetMovieShelvesAsync(
         int movieId, IReadOnlyCollection<int> shelfIds, CancellationToken cancellationToken)

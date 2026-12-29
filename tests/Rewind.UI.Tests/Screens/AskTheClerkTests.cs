@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Rewind.Core.Catalog;
 using Rewind.Core.Devices;
+using Rewind.Core.Returns;
 using Rewind.Core.Scans;
 using Rewind.Core.Shelves;
 using Rewind.Core.Sounds;
@@ -28,6 +29,10 @@ public sealed class AskTheClerkTests : BunitContext
     private const string LookForBox = "#ask-the-clerk-text";
     private const string YearBox = "#ask-the-clerk-year";
     private const string ShelfList = "#ask-the-clerk-shelf";
+
+    // A movie's shelves and its watch log, which open and close together, and the watch log in its place beside them.
+    private const string EitherBox = ".movie-shelves, .movie-watch-log";
+    private const string WatchLog = ".movie-shelves + .movie-watch-log";
 
     // The Can't Decide box, by itself in CantDecideTests and here as the screen runs it.
     private const string CantDecideBox = ".ask-the-clerk-prompt + .cant-decide"; // right under the line
@@ -71,6 +76,10 @@ public sealed class AskTheClerkTests : BunitContext
     private static readonly MovieShelfRow MomsPicksRow = new(7, "Mom's Staff Picks", Season: null, HasTheMovie: false);
     private static readonly MovieShelfRow[] ItsShelves = [ChristmasRow, HalloweenRow, DadsPicksRow, MomsPicksRow];
 
+    // Its watch log, as Core reads it: Build Plan 4.4's movie, rated 5, 5 and skipped.
+    private static readonly MovieHistory ItsWatchLog = new(
+        [new(new(2026, 10, 23), "Dad", 5), new(new(2026, 10, 23), "Mom", 5), new(new(2026, 10, 23), "Sam", Stars: null)]);
+
     private readonly FakeCatalogSearch _catalog = new();
     private readonly FakeDisplayShelves _shelves = new();
     private readonly FakeScanner _scanner = new();
@@ -87,7 +96,7 @@ public sealed class AskTheClerkTests : BunitContext
         errors.Crashed += () => _crashed = true;
         _dialogs = new DialogService(_sounds);
         _catalog.Choices = Task.FromResult(new SearchChoices(["Horror", "Comedy"], [HalloweenShelf, DadsPicks, MomsPicks], []));
-        _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>(ItsShelves);
+        _catalog.Opening = Opened(ItsShelves);
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
         Services.AddSingleton<IScanner>(_scanner);
@@ -926,12 +935,13 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.False(Renderer.UnhandledException.IsCompleted);
     }
 
-    // ARCH-5: Enter or a double-click on a movie asks Core once for every shelf it can go on, then opens them in the
-    // list's place, the form named for the movie, with the shelves it sits on ticked as Core read them.
+    // ARCH-5: Enter or a double-click on a movie asks Core once for every shelf it can go on and its watch log, then
+    // opens them in the list's place, the form named for the movie, with the shelves it sits on ticked as Core read
+    // them, and the watch log beside it.
     [Theory]
     [InlineData("Enter")]
     [InlineData("a double-click")]
-    public async Task Pick_EnterOrADoubleClickOnAMovie_ReadsItsShelvesOnceThenOpensThem(string way)
+    public async Task Pick_EnterOrADoubleClickOnAMovie_ReadsItOnceThenOpensItsShelvesAndItsWatchLog(string way)
     {
         _catalog.Search = Found(Halloween, Nightmare);
         var cut = Render<AskTheClerk>();
@@ -939,9 +949,43 @@ public sealed class AskTheClerkTests : BunitContext
 
         await (way == "Enter" ? Rows(cut)[1].KeyDownAsync(Enter) : Rows(cut)[1].DoubleClickAsync(new MouseEventArgs()));
 
-        Assert.Equal(["ListMovieShelves 5"], _shelves.Calls);
+        Assert.Equal([5], _catalog.Openings);
         Assert.Equal("Shelves for The Nightmare Before Christmas (1993)", Form(cut).QuerySelector("legend")?.TextContent);
         Assert.Equal([false, true, true, false], Checkboxes(cut).Select(checkbox => checkbox.HasAttribute("checked")));
+        Assert.Single(cut.FindAll(WatchLog));
+    }
+
+    // Build Plan 4.4's Done when, as the clerk sees it: a movie rated 5, 5 and skipped shows an average of 5.0, and the
+    // one who skipped is in the list all the same.
+    [Fact]
+    public async Task Pick_DoneWhen_ShowsAnAverageOfFiveBesideTheShelves()
+    {
+        _catalog.Search = Found(Nightmare);
+        var cut = Render<AskTheClerk>();
+        await SubmitAsync(cut);
+
+        await OpenShelvesAsync(cut);
+
+        Assert.Equal("The family gives it 5.0 stars, from 2 ratings.", cut.Find($"{WatchLog} p").TextContent);
+        Assert.Equal(3, cut.FindAll($"{WatchLog} tbody tr").Count);
+    }
+
+    // UI-3: the shelves come first, so the cursor starts on the first of them, or on OK when there are none, and never
+    // in the watch log.
+    [Theory]
+    [InlineData(true, "#movie-shelves-9")]
+    [InlineData(false, ".movie-shelves button")]
+    public async Task Pick_WithShelvesOrWithout_PutsTheCursorInTheShelvesWithTheWatchLogBesideThem(bool hasShelves, string cursor)
+    {
+        _catalog.Search = Found(Nightmare);
+        _catalog.Opening = Opened(hasShelves ? ItsShelves : []);
+        var cut = Render<AskTheClerk>();
+        await SubmitAsync(cut);
+
+        await OpenShelvesAsync(cut);
+
+        AssertFocusedLast(ElementId(cut, cursor), focuses: 3); // the box, the list's first row, then this
+        Assert.Single(cut.FindAll(WatchLog));
     }
 
     // While the shelves are open, the list stays in the page out of sight, the same list with its rows, and the search
@@ -973,22 +1017,22 @@ public sealed class AskTheClerkTests : BunitContext
 
         Assert.False(cut.Find(".movie-hits-list").HasAttribute("hidden"));
         Assert.False(cut.Find(".ask-the-clerk-search").HasAttribute("inert"));
-        Assert.Empty(cut.FindAll(".movie-shelves"));
+        Assert.Empty(cut.FindAll(EitherBox));
     }
 
-    // UI-6: the loading state, until Core has read the movie's shelves.
+    // UI-6: the loading state, until Core has read the movie's shelves and its watch log.
     [Fact]
     public async Task Pick_CoreStillReading_SaysSo()
     {
         _catalog.Search = Found(Nightmare);
-        _shelves.ListingMovieShelves = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>().Task;
+        _catalog.Opening = new TaskCompletionSource<OpenedMovie>().Task;
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
 
         _ = OpenShelvesAsync(cut);
 
-        Assert.Equal("Reading the movie's shelves...", Prompt(cut));
-        Assert.Empty(cut.FindAll(".movie-shelves"));
+        Assert.Equal("Reading the movie's shelves and watch log...", Prompt(cut));
+        Assert.Empty(cut.FindAll(EitherBox));
     }
 
     // UI-6: the line says what Space, Enter and Esc do in the form.
@@ -1004,23 +1048,23 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal(TickTheShelves, Prompt(cut));
     }
 
-    // Each Enter on a row asks for the shelves, and the first one's answer is on its way.
+    // Each Enter on a row asks to open its movie, and the first one's answer is on its way.
     [Fact]
     public async Task KeyDownEnter_TwiceWhileReading_ReadsOnce()
     {
-        var reading = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
+        var reading = new TaskCompletionSource<OpenedMovie>();
         _catalog.Search = Found(Halloween, Nightmare);
-        _shelves.ListingMovieShelves = reading.Task;
+        _catalog.Opening = reading.Task;
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
         var first = OpenShelvesAsync(cut, row: 1);
 
         var second = OpenShelvesAsync(cut, row: 0);
 
-        await cut.InvokeAsync(() => reading.SetResult(ItsShelves));
+        await cut.InvokeAsync(() => reading.SetResult(new(ItsShelves, ItsWatchLog)));
         await first;
         await second;
-        Assert.Equal(["ListMovieShelves 5"], _shelves.Calls);
+        Assert.Equal([5], _catalog.Openings);
         Assert.Single(cut.FindAll(".movie-shelves"));
     }
 
@@ -1031,7 +1075,7 @@ public sealed class AskTheClerkTests : BunitContext
     public async Task Save_DoneWhen_PutsTheNightmareBeforeChristmasOnHalloweenAndChristmas()
     {
         _catalog.Search = Found(Nightmare);
-        _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>([ChristmasRow, HalloweenRow]);
+        _catalog.Opening = Opened([ChristmasRow, HalloweenRow]);
         _shelves.SettingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>([ChristmasRow with { HasTheMovie = true }, HalloweenRow]);
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
@@ -1040,9 +1084,9 @@ public sealed class AskTheClerkTests : BunitContext
 
         await SaveAsync(cut);
 
-        Assert.Equal(["ListMovieShelves 5", "SetMovieShelves 5 [9, 4]"], _shelves.Calls);
+        Assert.Equal(["SetMovieShelves 5 [9, 4]"], _shelves.Calls);
         Assert.Equal("Shelves for The Nightmare Before Christmas (1993): Christmas and Halloween.", Prompt(cut));
-        Assert.Empty(cut.FindAll(".movie-shelves"));
+        Assert.Empty(cut.FindAll(EitherBox));
     }
 
     // UI-6: the line names each shelf the movie is on now, as Core saved them and in Core's order, or says it's on
@@ -1085,7 +1129,7 @@ public sealed class AskTheClerkTests : BunitContext
 
         await SaveAsync(cut);
 
-        Assert.Equal(["ListMovieShelves 5", "SetMovieShelves 5 []"], _shelves.Calls);
+        Assert.Equal(["SetMovieShelves 5 []"], _shelves.Calls);
     }
 
     // UI-3: the cursor goes back to the movie's row, here the second of three, so the arrow keys and Enter go on from
@@ -1162,13 +1206,15 @@ public sealed class AskTheClerkTests : BunitContext
         await cut.InvokeAsync(() => saving.SetResult(ItsShelves));
         await first;
         await second;
-        Assert.Equal(["ListMovieShelves 5", "SetMovieShelves 5 [4, 2]"], _shelves.Calls);
+        Assert.Equal(["SetMovieShelves 5 [4, 2]"], _shelves.Calls);
     }
 
-    // Not while Core saves: the shelves it's saving are the ones that count, so the form stays until they're saved,
-    // then closes with the line naming them, as Return's Skip waits for its save.
-    [Fact]
-    public async Task Cancel_WhileSaving_ClosesNothingUntilSaved()
+    // Not while Core saves: the shelves it's saving are the ones that count, so both boxes stay until they're saved,
+    // then close with the line naming them, as Return's Skip waits for its save.
+    [Theory]
+    [InlineData(".movie-shelves input")]
+    [InlineData(".movie-watch-log-list")]
+    public async Task Cancel_WhileSaving_ClosesNothingUntilSaved(string where)
     {
         var saving = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
         _catalog.Search = Found(Nightmare);
@@ -1178,20 +1224,21 @@ public sealed class AskTheClerkTests : BunitContext
         await OpenShelvesAsync(cut);
         var save = SaveAsync(cut);
 
-        await Checkboxes(cut)[0].KeyDownAsync(Escape);
+        await cut.Find(where).KeyDownAsync(Escape);
 
-        Assert.Single(cut.FindAll(".movie-shelves"));
+        Assert.Single(cut.FindAll(WatchLog));
         await cut.InvokeAsync(() => saving.SetResult(ItsShelves));
         await save;
         Assert.Equal("Shelves for The Nightmare Before Christmas (1993): Halloween and Dad's Staff Picks.", Prompt(cut));
-        Assert.Empty(cut.FindAll(".movie-shelves"));
+        Assert.Empty(cut.FindAll(EitherBox));
     }
 
-    // Cancel and Esc close the shelves with nothing saved, whatever was ticked, and the cursor goes back to the movie's
-    // row, here the second of three.
+    // Cancel, and Esc in either box, close both with nothing saved, whatever was ticked, and the cursor goes back to the
+    // movie's row, here the second of three.
     [Theory]
     [InlineData("Cancel")]
     [InlineData("Esc in a checkbox")]
+    [InlineData("Esc in the watch log")]
     public async Task Cancel_AfterATick_SavesNothingAndPutsTheCursorBackOnTheMoviesRow(string way)
     {
         _catalog.Search = Found(Halloween, Nightmare, TradingPlaces);
@@ -1202,10 +1249,15 @@ public sealed class AskTheClerkTests : BunitContext
         await OpenShelvesAsync(cut, row: 1);
         await TickAsync(cut, ChristmasRow, ticked: true);
 
-        await (way == "Cancel" ? FormButton(cut, "Cancel").ClickAsync(new MouseEventArgs()) : Checkboxes(cut)[0].KeyDownAsync(Escape));
+        await (way switch
+        {
+            "Cancel" => FormButton(cut, "Cancel").ClickAsync(new MouseEventArgs()),
+            "Esc in a checkbox" => Checkboxes(cut)[0].KeyDownAsync(Escape),
+            _ => cut.Find(".movie-watch-log-list").KeyDownAsync(Escape),
+        });
 
-        Assert.Equal(["ListMovieShelves 5"], _shelves.Calls);
-        Assert.Empty(cut.FindAll(".movie-shelves"));
+        Assert.Empty(_shelves.Calls);
+        Assert.Empty(cut.FindAll(EitherBox));
         AssertFocusedLast(nightmaresRow, focuses: 4); // the box, the list's first row, the first checkbox, then the row
         Assert.False(cut.Find(".movie-hits-list").HasAttribute("hidden"));
     }
@@ -1245,7 +1297,7 @@ public sealed class AskTheClerkTests : BunitContext
     public async Task Pick_NoShelvesToGoOn_SaysEnterGoesBackToTheList()
     {
         _catalog.Search = Found(Nightmare);
-        _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>([]);
+        _catalog.Opening = Opened([]);
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
 
@@ -1262,7 +1314,7 @@ public sealed class AskTheClerkTests : BunitContext
     public async Task Ok_NoShelvesToGoOn_SavesNothingAndPutsTheCursorBackOnTheMoviesRow(string way)
     {
         _catalog.Search = Found(Halloween, Nightmare);
-        _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>([]);
+        _catalog.Opening = Opened([]);
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
         var nightmaresRow = RowIds(cut)[1];
@@ -1271,8 +1323,8 @@ public sealed class AskTheClerkTests : BunitContext
 
         await (way == "OK" ? FormButton(cut, "OK").ClickAsync(new MouseEventArgs()) : FormButton(cut, "OK").KeyDownAsync(Escape));
 
-        Assert.Equal(["ListMovieShelves 5"], _shelves.Calls);
-        Assert.Empty(cut.FindAll(".movie-shelves"));
+        Assert.Empty(_shelves.Calls);
+        Assert.Empty(cut.FindAll(EitherBox));
         AssertFocusedLast(nightmaresRow, focuses: 4); // the box, the list's first row, OK, then the row
         Assert.Equal("2 movies. 2 are on the shelf.", Prompt(cut));
     }
@@ -1358,7 +1410,7 @@ public sealed class AskTheClerkTests : BunitContext
             dialog.Message);
         await cut.InvokeAsync(() => _dialogs.Close(ok: true));
         Assert.Equal([true, true, true, false], Checkboxes(cut).Select(checkbox => checkbox.HasAttribute("checked")));
-        Assert.Equal(["ListMovieShelves 5"], _shelves.Calls);
+        Assert.Empty(_shelves.Calls);
         Assert.Equal(TickTheShelves, Prompt(cut));
     }
 
@@ -1373,7 +1425,7 @@ public sealed class AskTheClerkTests : BunitContext
         await SubmitAsync(cut);
         if (busy == "reading")
         {
-            _shelves.ListingMovieShelves = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>().Task;
+            _catalog.Opening = new TaskCompletionSource<OpenedMovie>().Task;
             _ = OpenShelvesAsync(cut);
         }
         else
@@ -1399,14 +1451,14 @@ public sealed class AskTheClerkTests : BunitContext
         _catalog.Search = Found(Nightmare);
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
-        var failure = Task.FromException<IReadOnlyList<MovieShelfRow>>(new InvalidOperationException("The call failed."));
+        var failure = new InvalidOperationException("The call failed.");
         if (failing == "reading")
         {
-            _shelves.ListingMovieShelves = failure;
+            _catalog.Opening = Task.FromException<OpenedMovie>(failure);
         }
         else
         {
-            _shelves.SettingMovieShelves = failure;
+            _shelves.SettingMovieShelves = Task.FromException<IReadOnlyList<MovieShelfRow>>(failure);
             await OpenShelvesAsync(cut);
         }
 
@@ -1428,7 +1480,7 @@ public sealed class AskTheClerkTests : BunitContext
 
         await DisposeComponentsAsync();
 
-        Assert.Equal(["ListMovieShelves 5"], _shelves.Calls);
+        Assert.Empty(_shelves.Calls);
     }
 
     // Each call to Core for a movie's shelves takes the token leaving cancels (NET-7): the read and the save.
@@ -1442,7 +1494,7 @@ public sealed class AskTheClerkTests : BunitContext
         await SubmitAsync(cut);
         if (busy == "reading")
         {
-            _shelves.ListingMovieShelves = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>().Task;
+            _catalog.Opening = new TaskCompletionSource<OpenedMovie>().Task;
             _ = OpenShelvesAsync(cut);
         }
         else
@@ -1454,23 +1506,23 @@ public sealed class AskTheClerkTests : BunitContext
 
         await DisposeComponentsAsync();
 
-        Assert.True(_shelves.LastToken.IsCancellationRequested);
+        Assert.True((busy == "reading" ? _catalog.LastToken : _shelves.LastToken).IsCancellationRequested);
     }
 
-    // ADR-0011: shelves read after the clerk left, rather than cancelled, open nothing and move no cursor, since the
+    // ADR-0011: a movie read after the clerk left, rather than cancelled, opens nothing and moves no cursor, since the
     // screen has gone.
     [Fact]
     public async Task Dispose_MoviesShelvesAnswerAfterTheClerkLeft_ShowNothing()
     {
-        var reading = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
+        var reading = new TaskCompletionSource<OpenedMovie>();
         _catalog.Search = Found(Nightmare);
-        _shelves.ListingMovieShelves = reading.Task;
+        _catalog.Opening = reading.Task;
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
         var opening = OpenShelvesAsync(cut);
         await DisposeComponentsAsync();
 
-        reading.SetResult(ItsShelves);
+        reading.SetResult(new(ItsShelves, ItsWatchLog));
         await Renderer.Dispatcher.InvokeAsync(() => { }); // queued behind the screen's own continuation
         await opening;
 
@@ -1508,27 +1560,31 @@ public sealed class AskTheClerkTests : BunitContext
     [InlineData("saving")]
     public async Task Dispose_WhileReadingOrSavingAMoviesShelves_ReportsAFailureToErrorHub(string busy)
     {
-        var answer = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
         _catalog.Search = Found(Nightmare);
         var cut = Render<AskTheClerk>();
         await SubmitAsync(cut);
+        var failure = new InvalidOperationException("The call failed.");
         Task call;
+        Action fail;
         if (busy == "reading")
         {
-            _shelves.ListingMovieShelves = answer.Task;
+            var reading = new TaskCompletionSource<OpenedMovie>();
+            _catalog.Opening = reading.Task;
             call = OpenShelvesAsync(cut);
+            fail = () => reading.SetException(failure);
         }
         else
         {
-            _shelves.SettingMovieShelves = answer.Task;
+            var saving = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
+            _shelves.SettingMovieShelves = saving.Task;
             await OpenShelvesAsync(cut);
             call = SaveAsync(cut);
+            fail = () => saving.SetException(failure);
         }
 
         await DisposeComponentsAsync();
-        var failure = new InvalidOperationException("The call failed.");
 
-        answer.SetException(failure);
+        fail();
         await call;
 
         Assert.True(_crashed);
@@ -2140,6 +2196,10 @@ public sealed class AskTheClerkTests : BunitContext
     private static Task<SearchResult> Found(params MovieHit[] hits) =>
         Task.FromResult(new SearchResult(SearchStatus.Searched, hits, MoreMatched: false));
 
+    // What Core reads of a movie the clerk opens: these shelves, and its watch log.
+    private static Task<OpenedMovie> Opened(IReadOnlyList<MovieShelfRow> shelves) =>
+        Task.FromResult(new OpenedMovie(shelves, ItsWatchLog));
+
     // A search Core didn't run, such as for a year that isn't one.
     private static Task<SearchResult> DidNotRun(SearchStatus status) =>
         Task.FromResult(new SearchResult(status, [], MoreMatched: false));
@@ -2244,8 +2304,8 @@ public sealed class AskTheClerkTests : BunitContext
         await SubmitAsync(cut);
     }
 
-    // Enter on a movie's row, here the first, which opens its shelves once Core has read them. Nothing here opens a
-    // dialog, so a dialog fails the test before it waits.
+    // Enter on a movie's row, here the first, which opens its shelves and its watch log once Core has read them. Nothing
+    // here opens a dialog, so a dialog fails the test before it waits.
     private Task OpenShelvesAsync(IRenderedComponent<AskTheClerk> cut, int row = 0)
     {
         var opening = Rows(cut)[row].KeyDownAsync(Enter);

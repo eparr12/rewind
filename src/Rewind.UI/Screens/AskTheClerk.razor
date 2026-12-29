@@ -6,26 +6,26 @@
 @inject IDisplayShelves Shelves
 @inject ILogger<AskTheClerk> Logger
 
-@* F3 Ask the Clerk (Build Plans 4.1 to 4.3): the clerk types part of a title, a name from the cast or the director,
+@* F3 Ask the Clerk (Build Plans 4.1 to 4.4): the clerk types part of a title, a name from the cast or the director,
    or a year, or picks a genre, a rating or one of tonight's shelves, or any of them together, and Enter searches the
    catalog. The movies it found go in the list under the search, each saying whether a case of it is on the shelf.
    The list takes the room left under the search, so a bigger screen shows more of it. Enter or a double-click on a
-   movie opens its shelves in the list's place, to put it on shelves and take it off them, and once they close, the
-   list is back as the search left it, with the cursor on that movie's row. Each Esc goes one step back, as Intake's
-   does. Esc in the shelves closes them, with nothing saved. Esc on the list puts the cursor back in the Look for box,
-   which keeps what was typed, with the cursor where it was, after the text, so typing adds to it. A second Esc, in
-   the search, clears it, to start a new search. Every Enter in the search searches: a text box submits the form by
-   itself, and keyboard.js has Enter in a list do the same. While no search has an answer to show, the Can't Decide
-   box is where the list goes, for a clerk with nothing to look for: Spin picks a movie that's on the shelf, and the
-   line names it. Esc stops a spin, and with none running, Esc in the box clears it. The search, what it found, the
-   open shelves and the movie the last spin landed on live in these fields (ADR-0003), and the box's four limits and
-   the movie it shows live in the box's, so leaving the screen loses them all, and only Save in the shelves saves
-   anything. *@
+   movie opens it in the list's place: its shelves, to put it on shelves and take it off them, and beside them its
+   watch log, with who watched it and their stars. Once they close, the list is back as the search left it, with the
+   cursor on that movie's row. Each Esc goes one step back, as Intake's does. Esc in the shelves or the watch log closes
+   both, with nothing saved. Esc on the list puts the cursor back in the Look for box, which keeps what was typed, with
+   the cursor where it was, after the text, so typing adds to it. A second Esc, in the search, clears it, to start a
+   new search. Every Enter in the search searches: a text box submits the form by itself, and keyboard.js has Enter in a
+   list do the same. While no search has an answer to show, the Can't Decide box is where the list goes, for a clerk
+   with nothing to look for: Spin picks a movie that's on the shelf, and the line names it. Esc stops a spin, and with
+   none running, Esc in the box clears it. The search, what it found, the open movie and the movie the last spin landed
+   on live in these fields (ADR-0003), and the box's four limits and the movie it shows live in the box's, so leaving
+   the screen loses them all, and only Save in the shelves saves anything. *@
 <div class="ask-the-clerk">
-    @* Esc is the form's: the list sits outside it, so Esc on the list never clears the search. While a movie's
-       shelves are open, the search ignores the mouse and Tab, as the shell's screen does behind a dialog, so the
-       clerk finishes with the shelves first. *@
-    <form class="field-row ask-the-clerk-search" inert="@ShelvesOpen" @onsubmit="SearchAsync" @onsubmit:preventDefault @onkeydown="OnSearchKeyDown">
+    @* Esc is the form's: the list sits outside it, so Esc on the list never clears the search. While a movie is
+       open, the search ignores the mouse and Tab, as the shell's screen does behind a dialog, so the clerk finishes
+       with the movie first. *@
+    <form class="field-row ask-the-clerk-search" inert="@MovieOpen" @onsubmit="SearchAsync" @onsubmit:preventDefault @onkeydown="OnSearchKeyDown">
         <label for="ask-the-clerk-text">Look for:</label>
         <input id="ask-the-clerk-text" type="text" autocomplete="off" spellcheck="false"
                maxlength="@TmdbClient.MaxNameLength" @ref="_textBox" @bind="_text" @bind:event="oninput" />
@@ -64,9 +64,9 @@
     @if (_found is { } found)
     {
         @* Keyed by search: the list sets itself up once, as it opens, so each search gets a new one, which takes
-           the focus. While a movie's shelves are open, it stays in the page out of sight, keeping its highlight and
-           its place, so the cursor can go back to the movie's row. *@
-        <MovieHits @key="_searchesRun" @ref="_list" Hits="found.Hits" Hidden="ShelvesOpen" OnPick="OpenShelvesAsync" OnEscape="BackToTheBox" />
+           the focus. While a movie is open, it stays in the page out of sight, keeping its highlight and its place, so
+           the cursor can go back to the movie's row. *@
+        <MovieHits @key="_searchesRun" @ref="_list" Hits="found.Hits" Hidden="MovieOpen" OnPick="OpenMovieAsync" OnEscape="BackToTheBox" />
     }
     else
     {
@@ -74,12 +74,15 @@
            movie in it. *@
         <CantDecide @ref="_spinner" Genres="_choices.Genres" Shelves="_choices.Shelves" OnSpin="SpinAsync" OnEscape="OnSpinnerEscape" />
     }
-    @if (_openShelves is { } open)
+    @if (_openMovie is { } open)
     {
         @* Keyed by opening, which has a record of its own: the form ticks the shelves the movie sits on once, as it
-           opens. *@
-        <MovieShelves @key="open" Title="@open.Movie.Title" Year="open.Movie.Year" Shelves="open.Shelves"
-                      OnSave="SaveShelvesAsync" OnCancel="CancelShelves" />
+           opens. The form is first, so Tab goes from its Cancel to the watch log. *@
+        <div @key="open" class="ask-the-clerk-movie">
+            <MovieShelves Title="@open.Movie.Title" Year="open.Movie.Year" Shelves="open.Shelves"
+                          OnSave="SaveShelvesAsync" OnCancel="CancelShelves" />
+            <MovieWatchLog History="open.History" OnEscape="CancelShelves" />
+        </div>
     }
 </div>
 
@@ -147,9 +150,9 @@
     // The list the last search that ran found, for the cursor to go back to once a movie's shelves close.
     private MovieHits? _list;
 
-    // The movie whose shelves are open in the list's place, with every shelf it can go on, as Core read them. Null
-    // while they're closed.
-    private OpenShelves? _openShelves;
+    // The movie that's open in the list's place, with every shelf it can go on and its watch log, as Core read them.
+    // Null while none is.
+    private OpenMovie? _openMovie;
 
     // The Can't Decide box, or the last one there was, once a search's list has taken its place. Null until the screen
     // first draws.
@@ -167,8 +170,8 @@
     // the shelves a movie is on, once they're saved.
     private string? _notice;
 
-    // Whether a movie's shelves are open, which puts the list out of sight and the search out of reach.
-    private bool ShelvesOpen => _openShelves is not null;
+    // Whether a movie is open, which puts the list out of sight and the search out of reach.
+    private bool MovieOpen => _openMovie is not null;
 
     // One line that always says what's happening or what to do next (UI-6).
     private string Prompt
@@ -180,7 +183,7 @@
                 return busy;
             }
 
-            if (_openShelves is { } open)
+            if (_openMovie is { } open)
             {
                 return open.Shelves.Count == 0 ? NoShelvesToTick : TickTheShelves;
             }
@@ -450,25 +453,25 @@
     // in the search, starts over.
     private void BackToTheBox() => _cursorTo = _textBox;
 
-    // Enter or a double-click on a movie in the list: one call to Core for every shelf the movie can go on (ARCH-5),
-    // then the Shelves form in the list's place. A second Enter while Core answers is ignored, since the first one's
-    // answer is on its way.
-    private async Task OpenShelvesAsync(MovieHit movie)
+    // Enter or a double-click on a movie in the list: one call to Core for every shelf the movie can go on and its watch
+    // log (ARCH-5), then the Shelves form in the list's place, with the watch log beside it. A second Enter while Core
+    // answers is ignored, since the first one's answer is on its way.
+    private async Task OpenMovieAsync(MovieHit movie)
     {
         if (Busy)
         {
             return;
         }
 
-        var shelves = await WhileBusyAsync(
-            "Reading the movie's shelves...", token => Shelves.ListMovieShelvesAsync(movie.MovieId, token), Closing);
-        if (shelves is null)
+        var opened = await WhileBusyAsync(
+            "Reading the movie's shelves and watch log...", token => Catalog.OpenMovieAsync(movie.MovieId, token), Closing);
+        if (opened is null)
         {
             return; // the clerk left the screen before Core answered
         }
 
         _notice = null; // once the shelves close, the line says what the search found again, or where they put it
-        _openShelves = new(movie, shelves);
+        _openMovie = new(movie, opened.Shelves, opened.History);
     }
 
     // Save, with every shelf that's ticked, changed or not: one call to Core (ARCH-5), which saves only what changed.
@@ -477,7 +480,7 @@
     // that was searched, and the line says which shelves the movie is on now.
     private async Task SaveShelvesAsync(IReadOnlyList<int> shelfIds)
     {
-        if (Busy || _openShelves is not { } open)
+        if (Busy || _openMovie is not { } open)
         {
             return;
         }
@@ -490,23 +493,24 @@
         }
 
         _notice = ShelvesOf(open.Movie, saved);
-        CloseShelves();
+        CloseMovie();
     }
 
-    // Cancel, Esc, or OK when there are no shelves, with nothing saved. Not while Core saves: the shelves it's saving
-    // are the ones that count, so the form closes once they're saved, and the line names them.
+    // Cancel, OK when there are no shelves, or Esc there or in the watch log, with nothing saved. Not while Core saves:
+    // the shelves it's saving are the ones that count, so the movie closes once they're saved, and the line names them.
     private void CancelShelves()
     {
         if (!Busy)
         {
-            CloseShelves();
+            CloseMovie();
         }
     }
 
-    // The list is back as the search left it, and the cursor goes back to the movie's row.
-    private void CloseShelves()
+    // Its shelves and its watch log go together. The list is back as the search left it, and the cursor goes back to the
+    // movie's row.
+    private void CloseMovie()
     {
-        _openShelves = null;
+        _openMovie = null;
         _cursorToTheRow = true;
     }
 
@@ -556,6 +560,6 @@
         return onShelf == 1 ? "1 is on the shelf." : $"{onShelf} are on the shelf.";
     }
 
-    // The movie whose shelves are open, and every shelf it can go on, from which the form ticks the ones it sits on.
-    private sealed record OpenShelves(MovieHit Movie, IReadOnlyList<MovieShelfRow> Shelves);
+    // The movie that's open: every shelf it can go on, from which the form ticks the ones it sits on, and its watch log.
+    private sealed record OpenMovie(MovieHit Movie, IReadOnlyList<MovieShelfRow> Shelves, MovieHistory History);
 }
