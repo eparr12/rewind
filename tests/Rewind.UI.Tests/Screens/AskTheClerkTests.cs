@@ -2634,6 +2634,18 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal(("curtis", "Horror", "1978", "R", "2"), Boxes(cut));
     }
 
+    // Nor does it clear the line about someone with nothing logged, which says how to start their log.
+    [Fact]
+    public async Task KeyDownEscape_InTheNamesAfterSomeoneWithNothingLogged_LeavesTheLine()
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Sam);
+
+        await cut.Find(MemberList).KeyDownAsync(Escape);
+
+        Assert.Equal("Sam has no movies in the watch log yet. When one comes back at F2, say who watched it.", Prompt(cut));
+    }
+
     // Once the log closes, the line says again what it said before: what F3 opened with, what was wrong with a search, or
     // what a spin came to.
     [Theory]
@@ -2714,16 +2726,19 @@ public sealed class AskTheClerkTests : BunitContext
         JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and no other
     }
 
-    // The arrow keys pick the next name with the log still open, and only Esc closes it.
+    // The arrow keys pick the next name with a log open. Until Show, the log and the line are still Dad's, and the cursor
+    // stays in the names.
     [Fact]
-    public async Task KeyDown_AnyOtherKeyInTheNames_LeavesTheLogOpen()
+    public async Task Change_NamePickedWithALogOpen_LeavesTheLogAndItsLine()
     {
         var cut = Render<AskTheClerk>();
         await ShowAsync(cut, Dad);
 
         await cut.Find(MemberList).KeyDownAsync(new KeyboardEventArgs { Key = "ArrowDown" });
+        await PickMemberAsync(cut, Mom);
 
         Assert.Equal((DadsLine, 3), (Prompt(cut), LogRows(cut).Count));
+        Assert.Equal("Mom", Chosen(cut.Find(MemberList)));
         JSInterop.VerifyFocusAsyncInvoke(2); // the Look for box's, then the log's
     }
 
