@@ -4,9 +4,9 @@ namespace Rewind.Core.Shelves;
 
 /// <summary>
 /// What F5's Shelves tab and F3 Ask the Clerk ask of Core about the shelves, one call per action (ARCH-5), and
-/// tonight's shelves, which the catalog search asks for on Ask the Clerk's behalf. Each change that's saved is logged at
-/// Information, a line for each shelf it changes (OBS-3), and a change that changes nothing saves nothing and logs
-/// nothing. Each call hands its token on, so one that's cancelled before its save throws (NET-7).
+/// tonight's shelves and a movie's, which the catalog search asks for on Ask the Clerk's behalf. Each change that's
+/// saved is logged at Information, a line for each shelf it changes (OBS-3), and a change that changes nothing saves
+/// nothing and logs nothing. Each call hands its token on, so one that's cancelled before its save throws (NET-7).
 /// <see cref="DisplayShelves"/> does it.
 /// </summary>
 /// <remarks>

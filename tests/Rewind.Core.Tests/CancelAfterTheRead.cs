@@ -13,6 +13,9 @@ internal sealed class CancelAfterTheRead(CancellationTokenSource cancel, int rea
 {
     private int _readsDone;
 
+    /// <summary>How many reads got every row. Any past the one it waited for didn't hear the cancel.</summary>
+    public int ReadsDone => _readsDone;
+
     public override async ValueTask<InterceptionResult> DataReaderClosingAsync(
         DbCommand command,
         DataReaderClosingEventData eventData,
