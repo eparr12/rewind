@@ -21,7 +21,7 @@ Rewind keeps its database, backups and logs under one folder: `C:\Rewind`, or th
 
 While Rewind is open, the PC doesn't go to sleep by itself: Rewind keeps the speakers awake, so no sound comes late ([ADR-0017](docs/adr/0017-sounds-mix-into-one-open-output.md)).
 
-Until the mini PC arrives, the store itself runs from `main` on the development PC, in a window where `Paths__Root` isn't set. Installing tagged releases, as [Release to the register](#release-to-the-register) describes, starts with the mini PC.
+Until the mini PC arrives, the store itself runs from `main` on the desktop PC, in a window where `Paths__Root` isn't set. Installing tagged releases, as [Release to the register](#release-to-the-register) describes, starts with the mini PC.
 
 ```
 dotnet run -c Release --project src/Rewind.Register
