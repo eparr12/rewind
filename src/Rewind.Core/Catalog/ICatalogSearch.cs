@@ -2,17 +2,18 @@ namespace Rewind.Core.Catalog;
 
 /// <summary>
 /// What F3 Ask the Clerk asks of Core about the catalog, one call per thing the clerk does (ARCH-5): what the screen's
-/// lists hold, as it opens, each search, and each spin of the Can't Decide spinner. All three only read. The genres and
-/// the hits come only from the listed movies: each one with at least one case that isn't retired, as the phone catalog
-/// lists them. A spin picks only from the ones with a case on the shelf, ready to rent. <see cref="CatalogSearch"/>
-/// does it, and the screen's tests use a fake (ADR-0003).
+/// lists hold, as it opens, each search, each spin of the Can't Decide spinner, and each movie the clerk opens. All four
+/// only read. The genres and the hits come only from the listed movies: each one with at least one case that isn't
+/// retired, as the phone catalog lists them. A spin picks only from the ones with a case on the shelf, ready to rent.
+/// <see cref="CatalogSearch"/> does it, and the screen's tests use a fake (ADR-0003).
 /// </summary>
 public interface ICatalogSearch
 {
     /// <summary>
-    /// What the screen's Genre and Shelf lists hold: the listed movies' genres, and tonight's shelves. One call gives
-    /// both, since opening the screen is one thing the clerk does (ARCH-5). The shelves come from
-    /// <see cref="Shelves.IDisplayShelves.ListTonightsAsync"/>, which alone says what's on show tonight (ADR-0015).
+    /// What the screen's lists hold: the listed movies' genres, tonight's shelves, and every member, to look up what each
+    /// has watched. One call gives all three, since opening the screen is one thing the clerk does (ARCH-5). The shelves
+    /// come from <see cref="Shelves.IDisplayShelves.ListTonightsAsync"/>, which alone says what's on show tonight
+    /// (ADR-0015), and the members from <see cref="Members.IMemberRoster.ListAsync"/>.
     /// </summary>
     /// <param name="cancellationToken">
     /// Cancels the call, such as when the clerk leaves the screen before the answer is in, and the call then throws
@@ -94,4 +95,18 @@ public interface ICatalogSearch
     /// </param>
     Task<SpinResult> SpinAsync(
         string? genre, string? mostMinutes, string? highestRating, int? shelfId, int? lastPickId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Opens a movie, as Enter on one of a search's hits does: every shelf it can go on, and its watch log. One call
+    /// gives both, since opening a movie is one thing the clerk does (ARCH-5). The shelves come from
+    /// <see cref="Shelves.IDisplayShelves.ListMovieShelvesAsync"/>, and the watch log from
+    /// <see cref="Returns.IWatchHistory.OfMovieAsync"/>.
+    /// </summary>
+    /// <param name="movieId">The movie's Id, as a search's hit gives it.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the call, such as when the clerk leaves the screen before the answer is in, and the call then throws
+    /// (NET-7).
+    /// </param>
+    /// <exception cref="InvalidOperationException">No movie has the Id.</exception>
+    Task<OpenedMovie> OpenMovieAsync(int movieId, CancellationToken cancellationToken);
 }

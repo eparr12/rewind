@@ -1,21 +1,27 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Rewind.Core.Data;
+using Rewind.Core.Members;
 using Rewind.Core.Metadata;
+using Rewind.Core.Returns;
 using Rewind.Core.Shelves;
 
 namespace Rewind.Core.Catalog;
 
 /// <summary>
-/// Searches the catalog for F3 Ask the Clerk (Build Plan 4.1), or one shelf of it (Build Plan 4.2), lists the genres
-/// and tonight's shelves for the clerk to pick from, and spins for a movie when nobody can decide (Build Plan 4.3), with
-/// its chance from <see cref="Spinner"/>. Each read has a context of its own, and nothing is kept after it (DATA-6),
-/// not even which movie a spin landed on, so one serves every screen. Neither a search nor a spin is a key event, so it
-/// logs nothing of its own (OBS-3), though <see cref="Posters"/> logs a thumbnail or a poster it can't read.
+/// Searches the catalog for F3 Ask the Clerk (Build Plan 4.1), or one shelf of it (Build Plan 4.2), lists the genres,
+/// tonight's shelves and the members for the clerk to pick from, spins for a movie when nobody can decide (Build Plan
+/// 4.3), with its chance from <see cref="Spinner"/>, and opens a movie, for its shelves and its watch log (Build Plan
+/// 4.4). The shelves, the members and the watch log come from the services that keep them. Each read has a context of
+/// its own, and nothing is kept after it (DATA-6), not even which movie a spin landed on, so one serves every screen.
+/// None of it is a key event, so it logs nothing of its own (OBS-3), though <see cref="Posters"/> logs a thumbnail or a
+/// poster it can't read.
 /// </summary>
 public sealed class CatalogSearch(
     IDbContextFactory<RewindDb> dbFactory,
     IDisplayShelves shelves,
+    IMemberRoster roster,
+    IWatchHistory history,
     Posters posters,
     TimeProvider time,
     Random random) : ICatalogSearch
@@ -43,9 +49,11 @@ public sealed class CatalogSearch(
     public async Task<SearchChoices> ChoicesAsync(CancellationToken cancellationToken)
     {
         // ADR-0015: what's in season tonight goes by the movie night, and the shelves' own service is the one place that
-        // works it out, so the shelves come from there rather than from a query here.
+        // works it out, so the shelves come from there rather than from a query here. The members come from the roster,
+        // so they're listed as the Store Manager lists them.
         var genres = await GenresAsync(cancellationToken);
-        return new SearchChoices(genres, await shelves.ListTonightsAsync(cancellationToken));
+        var tonights = await shelves.ListTonightsAsync(cancellationToken);
+        return new SearchChoices(genres, tonights, await roster.ListAsync(cancellationToken));
     }
 
     /// <inheritdoc />
@@ -103,6 +111,15 @@ public sealed class CatalogSearch(
             SpinStatus.Landed,
             new SpinPick(pick.MovieId, pick.Title, pick.Year, pick.RuntimeMinutes, pick.Rating, poster),
             [.. reelIds.Select(id => new ReelTitle(byId[id].Title, byId[id].Year))]);
+    }
+
+    /// <inheritdoc />
+    public async Task<OpenedMovie> OpenMovieAsync(int movieId, CancellationToken cancellationToken)
+    {
+        // The shelves first, since that read throws for a movie that isn't there. To the watch log, it's only a movie
+        // nobody has watched.
+        var movieShelves = await shelves.ListMovieShelvesAsync(movieId, cancellationToken);
+        return new OpenedMovie(movieShelves, await history.OfMovieAsync(movieId, cancellationToken));
     }
 
     // DATA-12: the names alone, untracked. Two genres can share a name, since only their TMDB IDs are unique, and the

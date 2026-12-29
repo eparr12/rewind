@@ -186,9 +186,24 @@ public sealed class RewindCoreServicesTests
         Assert.IsType<ReturnDesk>(provider.GetRequiredService<IReturnDesk>());
     }
 
-    // Ask the Clerk injects it, and a host without it would only fail once F3 opened. It reads the posters, asks for
-    // tonight's shelves and spins with a Random, and AddRewindCore adds all three, so it needs no AddRewindIntake.
-    // Making it reads no folder.
+    // The catalog search asks it for a movie's watch log, and a host without it would only fail once F3 opened.
+    [Fact]
+    public async Task AddRewindCore_AnyHost_ProvidesTheWatchHistory()
+    {
+        // A full path on Linux too, as for the label sheets above.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRewindCore(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath() })
+            .Build());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.IsType<WatchHistory>(provider.GetRequiredService<IWatchHistory>());
+    }
+
+    // Ask the Clerk injects it, and a host without it would only fail once F3 opened. It asks the shelves, the roster and
+    // the watch history, reads the posters and spins with a Random, and AddRewindCore adds all five, so it needs no
+    // AddRewindIntake. Making it reads no folder.
     [Fact]
     public async Task AddRewindCore_AnyHost_ProvidesTheCatalogSearch()
     {

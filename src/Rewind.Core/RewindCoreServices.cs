@@ -29,9 +29,10 @@ public static class RewindCoreServices
     /// Adds Rewind's folders, the database, its backups, with the last one for the status bar, and the startup that
     /// prepares it, the sheets of store labels and member cards, whose numbers the database keeps, the members, the
     /// prices, the concession bar's snacks, the seasonal shelves, the business days, the late-fee draws, the checkout
-    /// counter, the return desk, the movies' posters, the catalog search, the phone catalog's writer, the copy to the
-    /// backup drive with the PC's drives it looks among, and Close Out, which runs them. Call this before adding any
-    /// other hosted service: hosted services start in the order they're added, and everything else needs the database.
+    /// counter, the return desk, the watch history, the movies' posters, the catalog search, the phone catalog's writer,
+    /// the copy to the backup drive with the PC's drives it looks among, and Close Out, which runs them. Call this before
+    /// adding any other hosted service: hosted services start in the order they're added, and everything else needs the
+    /// database.
     /// </summary>
     public static IServiceCollection AddRewindCore(this IServiceCollection services, IConfiguration configuration)
     {
@@ -66,6 +67,7 @@ public static class RewindCoreServices
         services.AddSingleton<ILateFeeDraws, LateFeeDraws>();
         services.AddSingleton<ICheckoutCounter, CheckoutCounter>();
         services.AddSingleton<IReturnDesk, ReturnDesk>();
+        services.AddSingleton<IWatchHistory, WatchHistory>();
 
         // The posters on the register's disk, which intake saves and the search reads. They're here, not with intake,
         // so a host without intake can search too. They hold no state either.

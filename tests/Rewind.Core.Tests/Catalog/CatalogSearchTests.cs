@@ -5,10 +5,12 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Rewind.Core.Catalog;
+using Rewind.Core.Checkout;
 using Rewind.Core.Data;
 using Rewind.Core.Members;
 using Rewind.Core.Metadata;
 using Rewind.Core.MovieNights;
+using Rewind.Core.Returns;
 using Rewind.Core.Shelves;
 
 namespace Rewind.Core.Tests.Catalog;
@@ -22,6 +24,9 @@ public sealed class CatalogSearchTests
 
     // An Id no shelf has: each test has a shelf or two.
     private const int NoSuchShelf = 999;
+
+    // And an Id no movie has.
+    private const int NoSuchMovie = 999;
 
     // TEST-4: the seed fixes every spin, so nothing here passes by luck.
     private const int Seed = 42;
@@ -809,6 +814,29 @@ public sealed class CatalogSearchTests
         Assert.Equal(await ShelvesFor(rewind, rewind.DbFactory).ListTonightsAsync(ct), choices.Shelves);
     }
 
+    // The members are the ones ListAsync gives, in its order: by name, whatever its letter case, so ava is first.
+    // Grandpa has been deactivated, and is there all the same, since what Grandpa watched is still the family's history.
+    // Saved in another order, so their Ids run against it.
+    [Fact]
+    public async Task ChoicesAsync_SeveralMembers_GivesThemAllInTheRostersOrder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(
+            rewind,
+            ct,
+            new Member { Name = "Mom", CardBarcode = "MEM-002" },
+            new Member { Name = "Grandpa", CardBarcode = "MEM-004", IsActive = false },
+            new Member { Name = "Dad", CardBarcode = "MEM-001" },
+            new Member { Name = "ava", CardBarcode = "MEM-003" });
+
+        var choices = await SearchFor(rewind).ChoicesAsync(ct);
+
+        Assert.Equal([("ava", true), ("Dad", true), ("Grandpa", false), ("Mom", true)], choices.Members.Select(member => (member.Name, member.IsActive)));
+        Assert.Equal(await RosterFor(rewind.DbFactory).ListAsync(ct), choices.Members);
+    }
+
     // NET-7: the call hands its token on to its first read, the genres', so a screen that closes stops it before it sends
     // the database anything. The shelves' read would throw too, but by then the genres would have been read. EF Core logs
     // each command it sends, and logs none here.
@@ -828,7 +856,8 @@ public sealed class CatalogSearchTests
         Assert.DoesNotContain(log.Entries, entry => entry.Message.StartsWith("Executed DbCommand", StringComparison.Ordinal));
     }
 
-    // NET-7: tonight's shelves hear the token too, so a screen that closes once the genres are in still stops the call.
+    // NET-7: tonight's shelves hear the token too, so a screen that closes once the genres are in still stops the call. The
+    // roster's read would throw too, but by then the shelves would have been read.
     [Fact]
     public async Task ChoicesAsync_CancelledOnceTheGenresAreIn_Throws()
     {
@@ -836,15 +865,33 @@ public sealed class CatalogSearchTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var cancelAfterTheGenres = rewind.ContextsWith(new CancelAfterTheRead(cancel));
+        var cancelAfterTheGenres = new CancelAfterTheRead(cancel);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, cancelAfterTheGenres).ChoicesAsync(cancel.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => SearchFor(rewind, rewind.ContextsWith(cancelAfterTheGenres)).ChoicesAsync(cancel.Token));
+
+        Assert.True(cancel.IsCancellationRequested); // the interceptor fired
+        Assert.Equal(1, cancelAfterTheGenres.ReadsDone); // the genres' alone
+    }
+
+    // NET-7: and so does the roster. Four reads come before its own: the genres, the open night, the seasonal shelves and
+    // the Staff Picks.
+    [Fact]
+    public async Task ChoicesAsync_CancelledOnceTheShelvesAreIn_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var cancelAfterTheShelves = rewind.ContextsWith(new CancelAfterTheRead(cancel, reads: 4));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, cancelAfterTheShelves).ChoicesAsync(cancel.Token));
 
         Assert.True(cancel.IsCancellationRequested); // the interceptor fired
     }
 
-    // As for the search: each EF Core warning throws here, in contexts that compile the genres' read and the shelves'
-    // afresh.
+    // As for the search: each EF Core warning throws here, in contexts that compile the genres' read, the shelves' and the
+    // roster's afresh.
     [Fact]
     public async Task ChoicesAsync_Collection_TripsNoEfCoreWarning()
     {
@@ -1364,18 +1411,107 @@ public sealed class CatalogSearchTests
         Assert.True(cancel.IsCancellationRequested); // the interceptor fired
     }
 
-    // The shelves read the same contexts as the search, so what a test gives those, such as a log, covers both. A test
-    // that compares two spins gives each a new Random with the same seed.
+    // The shelves are the ones ListMovieShelvesAsync gives, and the watch log is the one OfMovieAsync gives. Dad rented
+    // Halloween and gave it 5 stars, and it sits on the Halloween shelf and not on Dad's. Jaws is saved first, so
+    // Halloween's Id isn't 1.
+    [Fact]
+    public async Task OpenMovieAsync_MovieOnAShelfAndWatched_GivesItsShelvesAndItsWatchLog()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var now = rewind.Time.GetUtcNow().UtcDateTime;
+        var halloween = Halloween();
+        var rented = new Case { StoreLabel = "RV-00002", Movies = { halloween } };
+        var dad = new Member { Name = "Dad", CardBarcode = "MEM-001" };
+        var night = new BusinessDay { OpenedAt = now };
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Jaws() } }, rented, new Shelf { Member = dad }, night);
+        await AddShelfAsync(rewind, "Halloween", ct, halloween);
+        var item = new RentalItem { CaseId = rented.Id, MovieId = halloween.Id, ReturnedAt = now };
+        await AddInOrderAsync(rewind, ct, new Rental { MemberId = dad.Id, BusinessDayId = night.Id, RentedAt = now, Items = { item } });
+        await AddInOrderAsync(rewind, ct, new Viewing { RentalItemId = item.Id, MemberId = dad.Id, Stars = 5 });
+
+        var opened = await SearchFor(rewind).OpenMovieAsync(halloween.Id, ct);
+
+        Assert.Equal([("Halloween", true), ("Dad's Staff Picks", false)], opened.Shelves.Select(shelf => (shelf.Name, shelf.HasTheMovie)));
+        Assert.Equal(await ShelvesFor(rewind, rewind.DbFactory).ListMovieShelvesAsync(halloween.Id, ct), opened.Shelves);
+        Assert.Equal([("Dad", 5)], opened.History.Viewings.Select(viewing => (viewing.Member, viewing.Stars)));
+        Assert.Equal((await HistoryFor(rewind, rewind.DbFactory).OfMovieAsync(halloween.Id, ct)).Viewings, opened.History.Viewings);
+    }
+
+    // Rewind never deletes a movie, so an Id no movie has is a bug, and the shelves' read refuses it. To the watch log
+    // alone, it's only a movie nobody has watched.
+    [Fact]
+    public async Task OpenMovieAsync_MovieThatIsntThere_IsABug()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+
+        var bug = await Assert.ThrowsAsync<InvalidOperationException>(() => SearchFor(rewind).OpenMovieAsync(NoSuchMovie, ct));
+
+        Assert.StartsWith("No movie has Id 999,", bug.Message, StringComparison.Ordinal);
+    }
+
+    // NET-7: a screen that closes stops the call before it sends the database anything. EF Core logs each command it
+    // sends, and logs none here.
+    [Fact]
+    public async Task OpenMovieAsync_Cancelled_ThrowsBeforeAskingTheDatabase()
+    {
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(TestContext.Current.CancellationToken);
+        var log = new ListLoggerProvider();
+        using var logged = new LoggedContexts(rewind, log);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, logged).OpenMovieAsync(NoSuchMovie, cancelled.Token));
+
+        Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
+        Assert.DoesNotContain(log.Entries, entry => entry.Message.StartsWith("Executed DbCommand", StringComparison.Ordinal));
+    }
+
+    // NET-7: the watch log hears the token too. Three reads come before its own: the movie, the seasonal shelves and the
+    // Staff Picks.
+    [Fact]
+    public async Task OpenMovieAsync_CancelledOnceTheShelvesAreIn_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var halloween = Halloween();
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { halloween } });
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var cancelAfterTheShelves = rewind.ContextsWith(new CancelAfterTheRead(cancel, reads: 3));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SearchFor(rewind, cancelAfterTheShelves).OpenMovieAsync(halloween.Id, cancel.Token));
+
+        Assert.True(cancel.IsCancellationRequested); // the interceptor fired
+    }
+
+    // The shelves, the roster and the watch history read the same contexts as the search, so what a test gives those, such
+    // as a log, covers them all. A test that compares two spins gives each a new Random with the same seed.
     private static CatalogSearch SearchFor(
         TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<Posters>? postersLog = null, Random? random = null)
     {
         var contexts = dbFactory ?? rewind.DbFactory;
         var posters = new Posters(Options.Create(rewind.Paths), postersLog ?? NullLogger<Posters>.Instance);
-        return new(contexts, ShelvesFor(rewind, contexts), posters, rewind.Time, random ?? rewind.Random);
+        return new(
+            contexts,
+            ShelvesFor(rewind, contexts),
+            RosterFor(contexts),
+            HistoryFor(rewind, contexts),
+            posters,
+            rewind.Time,
+            random ?? rewind.Random);
     }
 
     private static DisplayShelves ShelvesFor(TempRewind rewind, IDbContextFactory<RewindDb> contexts) =>
         new(contexts, new BusinessDays(contexts, rewind.Time, NullLogger<BusinessDays>.Instance), rewind.Time, NullLogger<DisplayShelves>.Instance);
+
+    private static MemberRoster RosterFor(IDbContextFactory<RewindDb> contexts) => new(contexts, NullLogger<MemberRoster>.Instance);
+
+    private static WatchHistory HistoryFor(TempRewind rewind, IDbContextFactory<RewindDb> contexts) => new(contexts, rewind.Time);
 
     // A new one for each test, so each database gets rows of its own.
     private static Movie Halloween() => new()

@@ -86,7 +86,7 @@ public sealed class AskTheClerkTests : BunitContext
         var errors = new ErrorHub(_errorLog);
         errors.Crashed += () => _crashed = true;
         _dialogs = new DialogService(_sounds);
-        _catalog.Choices = Task.FromResult(new SearchChoices(["Horror", "Comedy"], [HalloweenShelf, DadsPicks, MomsPicks]));
+        _catalog.Choices = Task.FromResult(new SearchChoices(["Horror", "Comedy"], [HalloweenShelf, DadsPicks, MomsPicks], []));
         _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>(ItsShelves);
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
@@ -152,7 +152,7 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.Equal(["Any"], cut.FindAll("#ask-the-clerk-genre option").Select(option => option.TextContent));
         Assert.Equal(["Any"], cut.FindAll($"{ShelfList} option").Select(option => option.TextContent));
 
-        await cut.InvokeAsync(() => choices.SetResult(new SearchChoices(["Horror", "Comedy"], [DadsPicks])));
+        await cut.InvokeAsync(() => choices.SetResult(new SearchChoices(["Horror", "Comedy"], [DadsPicks], [])));
 
         Assert.Equal(["Any", "Horror", "Comedy"], cut.FindAll("#ask-the-clerk-genre option").Select(option => option.TextContent));
         Assert.Equal(["Any", "Dad's Staff Picks"], cut.FindAll($"{ShelfList} option").Select(option => option.TextContent));
@@ -195,7 +195,7 @@ public sealed class AskTheClerkTests : BunitContext
     public void Render_ShelfNamesWithMarkup_ShowThemAsTyped()
     {
         const string Typed = "<i>Halloween</i> & <b>Friends</b>";
-        _catalog.Choices = Task.FromResult(new SearchChoices([], [HalloweenShelf with { Name = Typed }]));
+        _catalog.Choices = Task.FromResult(new SearchChoices([], [HalloweenShelf with { Name = Typed }], []));
 
         var cut = Render<AskTheClerk>();
 

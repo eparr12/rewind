@@ -9,6 +9,7 @@ using Rewind.Core.Data;
 using Rewind.Core.Members;
 using Rewind.Core.Metadata;
 using Rewind.Core.MovieNights;
+using Rewind.Core.Returns;
 using Rewind.Core.Shelves;
 
 namespace Rewind.Core.Tests.Shelves;
@@ -1711,7 +1712,8 @@ public sealed class DisplayShelvesTests
     private static async Task<List<int>> FoundOnAsync(TempRewind rewind, int shelfId, CancellationToken cancellationToken)
     {
         var posters = new Posters(Options.Create(rewind.Paths), NullLogger<Posters>.Instance);
-        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), posters, rewind.Time, rewind.Random);
+        var history = new WatchHistory(rewind.DbFactory, rewind.Time);
+        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), Roster(rewind), history, posters, rewind.Time, rewind.Random);
         var found = await search.SearchAsync(null, null, null, null, shelfId, cancellationToken);
         return [.. found.Hits.Select(hit => hit.MovieId)];
     }
