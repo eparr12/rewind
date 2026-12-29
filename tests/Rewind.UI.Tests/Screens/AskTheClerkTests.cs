@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Rewind.Core.Catalog;
 using Rewind.Core.Devices;
+using Rewind.Core.Members;
 using Rewind.Core.Returns;
 using Rewind.Core.Scans;
 using Rewind.Core.Shelves;
@@ -41,6 +42,13 @@ public sealed class AskTheClerkTests : BunitContext
     private const string Spinning = "Spinning... Press Esc to stop.";
     private const string LandedOnHook =
         "Tonight's movie: Hook (1991). It's on the shelf. Press F1 to check it out, or Enter to spin again.";
+
+    // The names, right under that box, and a member's watch log, which opens right under them in the box's place.
+    private const string Names = ".cant-decide + .ask-the-clerk-names";
+    private const string MemberList = "#ask-the-clerk-member";
+    private const string OpenLog = ".ask-the-clerk-names + .member-watch-log";
+    private const string ReadingTheLog = "Reading the watch log...";
+    private const string DadsLine = "Dad's watch log, newest first: 3 in all. Press Esc to go back.";
 
     // Longer than the reel holds any title, so each second brings one more.
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
@@ -80,8 +88,28 @@ public sealed class AskTheClerkTests : BunitContext
     private static readonly MovieHistory ItsWatchLog = new(
         [new(new(2026, 10, 23), "Dad", 5), new(new(2026, 10, 23), "Mom", 5), new(new(2026, 10, 23), "Sam", Stars: null)]);
 
+    // The names, as Core lists them: by name, with the deactivated among them. No Id is in that order, so a list that
+    // sorted them would show it.
+    private static readonly MemberRow Dad = new(3, "Dad", "MEM-001", IsActive: true);
+    private static readonly MemberRow GrandpaJoe = new(9, "Grandpa Joe", "MEM-002", IsActive: false);
+    private static readonly MemberRow Mom = new(1, "Mom", "MEM-004", IsActive: true);
+    private static readonly MemberRow Sam = new(5, "Sam", "MEM-003", IsActive: true); // hasn't watched anything
+
+    // What each has watched, as Core reads it, the newest night first. Dad saw Halloween twice, and gave it no stars the
+    // first time.
+    private static readonly MemberViewing[] DadsLog =
+    [
+        new(new(2026, 10, 30), "Halloween", 1978, 5),
+        new(new(2026, 10, 30), "Camping Trip", Year: null, 1),
+        new(new(2026, 10, 23), "Halloween", 1978, Stars: null),
+    ];
+    private static readonly MemberViewing[] GrandpaJoesLog =
+        [new(new(2026, 9, 11), "Hook", 1991, 5), new(new(2026, 9, 4), "Casper", 1995, 3)];
+    private static readonly MemberViewing[] MomsLog = [new(new(2026, 10, 23), "Casper", 1995, 4)];
+
     private readonly FakeCatalogSearch _catalog = new();
     private readonly FakeDisplayShelves _shelves = new();
+    private readonly FakeWatchHistory _history = new();
     private readonly FakeScanner _scanner = new();
     private readonly FakeSoundPlayer _sounds = new();
     private readonly FakeTimeProvider _time = new();
@@ -95,10 +123,14 @@ public sealed class AskTheClerkTests : BunitContext
         var errors = new ErrorHub(_errorLog);
         errors.Crashed += () => _crashed = true;
         _dialogs = new DialogService(_sounds);
-        _catalog.Choices = Task.FromResult(new SearchChoices(["Horror", "Comedy"], [HalloweenShelf, DadsPicks, MomsPicks], []));
+        _catalog.Choices = Task.FromResult(new SearchChoices(["Horror", "Comedy"], [HalloweenShelf, DadsPicks, MomsPicks], [Dad, GrandpaJoe, Mom, Sam]));
         _catalog.Opening = Opened(ItsShelves);
+        _history.Members[Dad.Id] = DadsLog;
+        _history.Members[GrandpaJoe.Id] = GrandpaJoesLog;
+        _history.Members[Mom.Id] = MomsLog;
         Services.AddSingleton<ICatalogSearch>(_catalog);
         Services.AddSingleton<IDisplayShelves>(_shelves);
+        Services.AddSingleton<IWatchHistory>(_history);
         Services.AddSingleton<IScanner>(_scanner);
         Services.AddSingleton<ISoundPlayer>(_sounds);
         Services.AddSingleton<TimeProvider>(_time);
@@ -2193,6 +2225,681 @@ public sealed class AskTheClerkTests : BunitContext
         Assert.False(Renderer.UnhandledException.IsCompleted);
     }
 
+    // Build Plan 4.4: the names, right under the Can't Decide box, list everyone Core gives, in its order, the deactivated
+    // too, each choice its member's Id. They start on the first, here someone deactivated. Neither the names, the Ids nor
+    // the cards are in order by themselves, so a list that sorted them would show it.
+    [Fact]
+    public void Render_Names_ListEveryMemberInTheOrderGivenStartingOnTheFirst()
+    {
+        _catalog.Choices = Task.FromResult(new SearchChoices([], [], [GrandpaJoe, Mom, Dad]));
+
+        var cut = Render<AskTheClerk>();
+
+        var options = cut.FindAll($"{Names} option");
+        Assert.Equal("Watch log for:", cut.Find($"{Names} label[for=ask-the-clerk-member]").TextContent);
+        Assert.Equal(["Grandpa Joe", "Mom", "Dad"], options.Select(option => option.TextContent));
+        Assert.Equal(["9", "1", "3"], options.Select(option => option.GetAttribute("value")));
+        Assert.Equal("Grandpa Joe", Chosen(cut.Find(MemberList)));
+    }
+
+    // UI-3: the cursor still starts in the Look for box, with the names on the screen too.
+    [Fact]
+    public void Render_ScreenOpens_ShowsTheNamesWithTheCursorInTheLookForBox()
+    {
+        var cut = Render<AskTheClerk>();
+
+        Assert.Single(cut.FindAll(Names));
+        AssertFocusedLast(ElementId(cut, LookForBox), focuses: 1);
+    }
+
+    // With no members yet, there's nobody to pick, so there's no row, and the Can't Decide box is there without it.
+    [Fact]
+    public void Render_NoMembersYet_LeavesTheNamesOut()
+    {
+        _catalog.Choices = Task.FromResult(new SearchChoices(["Horror"], [HalloweenShelf], []));
+
+        var cut = Render<AskTheClerk>();
+
+        Assert.Single(cut.FindAll(CantDecideBox));
+        Assert.Empty(cut.FindAll(".ask-the-clerk-names, .ask-the-clerk-names *"));
+    }
+
+    // UI-3: Show is the names' submit button, which Enter in their list presses. As with Spin, it isn't drawn as the
+    // default button, since Search is.
+    [Fact]
+    public void Render_Show_SubmitsTheNamesButIsntDrawnAsTheDefault()
+    {
+        var cut = Render<AskTheClerk>();
+
+        var show = Assert.Single(cut.FindAll($"{Names} button"));
+
+        Assert.Equal(("Show", "submit"), (show.TextContent, show.GetAttribute("type")));
+        Assert.False(show.ClassList.Contains("default"));
+    }
+
+    // The names come and go with the Can't Decide box: a search that ran takes their place too, whatever it found, and
+    // Esc in that search brings them back, on whoever was picked.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Submit_Searched_TakesTheNamesPlaceUntilEscClearsIt(bool found)
+    {
+        _catalog.Search = found ? Found(Halloween) : Found();
+        var cut = Render<AskTheClerk>();
+        await PickMemberAsync(cut, Mom);
+
+        await SubmitAsync(cut);
+
+        Assert.Empty(cut.FindAll(".ask-the-clerk-names"));
+        await cut.Find(LookForBox).KeyDownAsync(Escape);
+        Assert.Single(cut.FindAll(Names));
+        Assert.Equal("Mom", Chosen(cut.Find(MemberList)));
+    }
+
+    // ARCH-5: one call to Core for each Show, with the Id Core gave for whoever is picked, here someone deactivated, whose
+    // history is the family's all the same (DATA-4). keyboard.js has Enter in a list submit the list's own form, so the
+    // list is in the form Show submits.
+    [Theory]
+    [InlineData("Enter in the list")]
+    [InlineData("the button")]
+    public async Task Show_SomeonePicked_ReadsTheirWatchLogOnce(string way)
+    {
+        var cut = Render<AskTheClerk>();
+        await PickMemberAsync(cut, GrandpaJoe);
+
+        if (way == "the button")
+        {
+            await cut.Find($"{Names} button").ClickAsync(new MouseEventArgs());
+        }
+        else
+        {
+            var form = cut.Find(MemberList).Closest("form");
+            Assert.NotNull(form);
+            await form.SubmitAsync();
+        }
+
+        Assert.Equal([9], _history.MembersRead);
+        Assert.Equal("Grandpa Joe's watch log, newest first: 2 in all. Press Esc to go back.", Prompt(cut));
+    }
+
+    // The names start on the first member, so Show works before anyone is picked.
+    [Fact]
+    public async Task Show_NobodyPickedYet_ReadsTheFirstMembersWatchLog()
+    {
+        var cut = Render<AskTheClerk>();
+
+        await PressShowAsync(cut);
+
+        Assert.Equal([3], _history.MembersRead);
+        Assert.Equal(DadsLine, Prompt(cut));
+    }
+
+    // The watch log takes the Can't Decide box's place, right under the names, which stay for the next person. The box
+    // stays in the page out of sight, the same box. Each viewing has its row, in the order Core gave them.
+    [Fact]
+    public async Task Show_WatchLog_OpensUnderTheNamesInTheCantDecideBoxsPlace()
+    {
+        var cut = Render<AskTheClerk>();
+        var box = cut.FindComponent<CantDecide>().Instance;
+
+        await ShowAsync(cut, Dad);
+
+        Assert.Equal(
+            [
+                ["October 30, 2026", "Halloween (1978)", "5 stars"],
+                ["October 30, 2026", "Camping Trip", "1 star"],
+                ["October 23, 2026", "Halloween (1978)", "Didn't say"],
+            ],
+            LogRows(cut));
+        Assert.False(BoxInSight(cut));
+        Assert.Same(box, cut.FindComponent<CantDecide>().Instance);
+        Assert.Single(cut.FindAll(Names));
+    }
+
+    // UI-3: the cursor goes into the log as it opens, so the arrow keys and Page Down scroll it at once.
+    [Fact]
+    public async Task Show_WatchLog_PutsTheCursorInIt()
+    {
+        var cut = Render<AskTheClerk>();
+
+        await ShowAsync(cut, Dad);
+
+        AssertFocusedLast(ElementId(cut, OpenLog), focuses: 2); // the Look for box, then this
+    }
+
+    // UI-6: the line says whose log it is and how many viewings are in it. It says in all, and not movies, since a movie
+    // Dad watched twice is there twice. A big count is written as Close Out's checklist writes one.
+    [Theory]
+    [InlineData(1, "Dad's watch log, newest first: 1 in all. Press Esc to go back.")]
+    [InlineData(42, "Dad's watch log, newest first: 42 in all. Press Esc to go back.")]
+    [InlineData(1400, "Dad's watch log, newest first: 1,400 in all. Press Esc to go back.")]
+    public async Task Show_WatchLog_SaysWhoseItIsAndHowManyAreInIt(int viewings, string line)
+    {
+        _history.Members[Dad.Id] = [.. Enumerable.Repeat(DadsLog[0], viewings)];
+        var cut = Render<AskTheClerk>();
+
+        await ShowAsync(cut, Dad);
+
+        Assert.Equal(line, Prompt(cut));
+    }
+
+    // The count reads the same whatever language the PC is set to: France puts a space in it.
+    [Fact]
+    public async Task Show_PcSetToFrench_StillWritesTheCountInEnglish()
+    {
+        _history.Members[Dad.Id] = [.. Enumerable.Repeat(DadsLog[0], 1400)];
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        try
+        {
+            var cut = Render<AskTheClerk>();
+
+            await ShowAsync(cut, Dad);
+
+            Assert.Equal("Dad's watch log, newest first: 1,400 in all. Press Esc to go back.", Prompt(cut));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    // UI-10: a name typed on F5 renders as text, in the names and in the line, so markup in it shows as typed and draws
+    // nothing.
+    [Theory]
+    [InlineData(true, "<i>Dad</i> & <b>Friends</b>'s watch log, newest first: 3 in all. Press Esc to go back.")]
+    [InlineData(false, "<i>Dad</i> & <b>Friends</b> has no movies in the watch log yet. When one comes back at F2, say who watched it.")]
+    public async Task Show_NameWithMarkup_ShowsItAsTyped(bool anythingLogged, string line)
+    {
+        const string Typed = "<i>Dad</i> & <b>Friends</b>";
+        var typed = Dad with { Name = Typed };
+        _catalog.Choices = Task.FromResult(new SearchChoices([], [], [typed]));
+        _history.Members[Dad.Id] = anythingLogged ? DadsLog : [];
+        var cut = Render<AskTheClerk>();
+
+        await ShowAsync(cut, typed);
+
+        Assert.Equal([Typed], cut.FindAll($"{MemberList} option").Select(option => option.TextContent));
+        Assert.Equal(line, Prompt(cut));
+        Assert.Empty(cut.FindAll("i, b"));
+    }
+
+    // UI-6: the loading state, until Core has read the log. Nothing else changes until then.
+    [Fact]
+    public async Task Show_CoreStillReading_SaysSo()
+    {
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var cut = Render<AskTheClerk>();
+
+        var show = PressShowAsync(cut);
+
+        Assert.Equal(ReadingTheLog, Prompt(cut));
+        Assert.True(BoxInSight(cut));
+        Assert.Empty(cut.FindAll(".member-watch-log"));
+        await cut.InvokeAsync(() => reading.SetResult(DadsLog));
+        await show;
+        Assert.Equal(DadsLine, Prompt(cut));
+    }
+
+    // Each Enter in the names asks again, and the first one's answer is on its way.
+    [Fact]
+    public async Task Show_TwiceWhileReading_ReadsOnce()
+    {
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var cut = Render<AskTheClerk>();
+        var first = PressShowAsync(cut);
+
+        var second = PressShowAsync(cut);
+
+        await cut.InvokeAsync(() => reading.SetResult(DadsLog));
+        await first;
+        await second;
+        Assert.Equal([3], _history.MembersRead);
+    }
+
+    // Show does nothing while a spin runs, and the spin lands all the same.
+    [Fact]
+    public async Task Show_WhileSpinning_ReadsNothing()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+        await AdvanceAsync(OneSecond);
+
+        var show = PressShowAsync(cut);
+
+        Assert.Empty(_history.MembersRead);
+        await RunToTheEndAsync(cut, spin);
+        await show;
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        Assert.True(BoxInSight(cut));
+    }
+
+    // The names are there while Core answers the first search, and Show does nothing then either.
+    [Fact]
+    public async Task Show_WhileSearching_ReadsNothing()
+    {
+        _catalog.Search = new TaskCompletionSource<SearchResult>().Task;
+        var cut = Render<AskTheClerk>();
+        _ = SubmitAsync(cut);
+
+        await PressShowAsync(cut);
+
+        Assert.Empty(_history.MembersRead);
+        Assert.Equal("Searching...", Prompt(cut));
+    }
+
+    // The other way round: a search or a spin asked for while Core reads a log starts nothing, and the log opens all the
+    // same.
+    [Theory]
+    [InlineData("a search")]
+    [InlineData("a spin")]
+    public async Task Show_SomethingElseAskedForWhileReading_StartsNothing(string other)
+    {
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var cut = Render<AskTheClerk>();
+        var show = PressShowAsync(cut);
+
+        await (other == "a search" ? SubmitAsync(cut) : SpinAsync(cut));
+
+        Assert.Empty(_catalog.Searches);
+        Assert.Empty(_catalog.Spins);
+        await cut.InvokeAsync(() => reading.SetResult(DadsLog));
+        await show;
+        Assert.Equal(DadsLine, Prompt(cut));
+    }
+
+    // Someone else's log takes the place of the one that's open, and so does the same person's, read again. Each opens in
+    // a list of its own, so it starts at the top with the cursor in it.
+    [Theory]
+    [InlineData("someone else's", "Mom's watch log, newest first: 1 in all. Press Esc to go back.", 1)]
+    [InlineData("the same person's", DadsLine, 3)]
+    public async Task Show_WithALogOpen_OpensAListOfItsOwnInItsPlace(string whose, string line, int rows)
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Dad);
+        var first = cut.FindComponent<MemberWatchLog>().Instance;
+
+        await ShowAsync(cut, whose == "someone else's" ? Mom : Dad);
+
+        Assert.NotSame(first, cut.FindComponent<MemberWatchLog>().Instance);
+        AssertFocusedLast(ElementId(cut, OpenLog), focuses: 3); // the Look for box, Dad's log, then this
+        Assert.Equal((line, rows), (Prompt(cut), LogRows(cut).Count));
+        Assert.False(BoxInSight(cut));
+    }
+
+    // UI-6: someone with nothing logged gets no empty list. The line says so, and where a watch log comes from. The Can't
+    // Decide box stays, with tonight's movie, or comes back if someone else's log was open, and the cursor is in the
+    // names, for the next person.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Show_NothingLogged_SaysSoWithTheBoxInSightAndTheCursorInTheNames(bool someoneElsesLogOpen)
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var names = ElementId(cut, MemberList);
+        await LandAsync(cut);
+        if (someoneElsesLogOpen)
+        {
+            await ShowAsync(cut, Dad);
+        }
+
+        await ShowAsync(cut, Sam);
+
+        Assert.Equal("Sam has no movies in the watch log yet. When one comes back at F2, say who watched it.", Prompt(cut));
+        Assert.Empty(cut.FindAll(".member-watch-log"));
+        Assert.True(BoxInSight(cut));
+        Assert.Equal("Hook (1991)", MovieShown(cut));
+        AssertFocusedLast(names, focuses: someoneElsesLogOpen ? 3 : 2);
+    }
+
+    // That line is only about who was looked up, so a spin says what it came to in its place.
+    [Fact]
+    public async Task Spin_AfterSomeoneWithNothingLogged_SaysWhatItLandedOn()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Sam);
+
+        await LandAsync(cut);
+
+        Assert.Equal(LandedOnHook, Prompt(cut));
+    }
+
+    // And Esc in the box or in the search puts it away with the rest.
+    [Theory]
+    [InlineData(MinutesBox)]
+    [InlineData(LookForBox)]
+    public async Task KeyDownEscape_AfterSomeoneWithNothingLogged_StopsSayingSo(string where)
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Sam);
+
+        await cut.Find(where).KeyDownAsync(Escape);
+
+        Assert.Equal(BeforeASearch, Prompt(cut));
+    }
+
+    // UI-3: Esc in the log or the names closes the log, and the Can't Decide box is back just as it was, with its four and
+    // the movie it landed on, under the line about that movie. The cursor goes to the names, still on Dad, for the next
+    // person. It asked Core for nothing more.
+    [Theory]
+    [InlineData(OpenLog)]
+    [InlineData(MemberList)]
+    [InlineData(".ask-the-clerk-names button")]
+    public async Task KeyDownEscape_WithALogOpen_ClosesItWithTheBoxAsItWasAndTheCursorInTheNames(string where)
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var names = ElementId(cut, MemberList);
+        await FillInAsync(cut, "curtis", "Horror", "1978", "R", DadsPicks);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+        await ShowAsync(cut, Dad);
+
+        await cut.Find(where).KeyDownAsync(Escape);
+
+        Assert.Empty(cut.FindAll(".member-watch-log"));
+        Assert.True(BoxInSight(cut));
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("Comedy", "100", "PG", "7"), TheFour(cut));
+        Assert.Equal(("curtis", "Horror", "1978", "R", "2"), Boxes(cut));
+        Assert.Equal("Dad", Chosen(cut.Find(MemberList)));
+        AssertFocusedLast(names, focuses: 3); // the Look for box, the log, then this
+        Assert.Equal((1, 1), (_catalog.ChoicesReads, _history.MembersRead.Count));
+    }
+
+    // A second Esc, in the names with no log open, puts the cursor in the Look for box and clears nothing.
+    [Fact]
+    public async Task KeyDownEscape_InTheNamesWithNoLogOpen_PutsTheCursorInTheLookForBoxAndClearsNothing()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var lookFor = ElementId(cut, LookForBox);
+        await FillInAsync(cut, "curtis", "Horror", "1978", "R", DadsPicks);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+        await ShowAsync(cut, Dad);
+        await cut.Find(OpenLog).KeyDownAsync(Escape);
+
+        await cut.Find(MemberList).KeyDownAsync(Escape);
+
+        AssertFocusedLast(lookFor, focuses: 4); // the Look for box, the log, the names, then this
+        Assert.Equal((LandedOnHook, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("Comedy", "100", "PG", "7"), TheFour(cut));
+        Assert.Equal(("curtis", "Horror", "1978", "R", "2"), Boxes(cut));
+    }
+
+    // Nor does it clear the line about someone with nothing logged, which says how to start their log.
+    [Fact]
+    public async Task KeyDownEscape_InTheNamesAfterSomeoneWithNothingLogged_LeavesTheLine()
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Sam);
+
+        await cut.Find(MemberList).KeyDownAsync(Escape);
+
+        Assert.Equal("Sam has no movies in the watch log yet. When one comes back at F2, say who watched it.", Prompt(cut));
+    }
+
+    // Once the log closes, the line says again what it said before: what F3 opened with, what was wrong with a search, or
+    // what a spin came to.
+    [Theory]
+    [InlineData("F3 opened", BeforeASearch)]
+    [InlineData("a search didn't run", NotAYear)]
+    [InlineData("nothing fit a spin", "Nothing on the shelf fits. Change one of the four, then press Enter.")]
+    public async Task KeyDownEscape_InTheLog_SaysAgainWhatTheLineSaidBefore(string before, string line)
+    {
+        _catalog.Search = DidNotRun(SearchStatus.NotAYear);
+        _catalog.Spin = DidNotLand(SpinStatus.NothingFits);
+        var cut = Render<AskTheClerk>();
+        await SetTheFourAsync(cut, "Horror");
+        if (before == "a search didn't run")
+        {
+            await SubmitAsync(cut);
+        }
+        else if (before == "nothing fit a spin")
+        {
+            await SpinAsync(cut);
+        }
+
+        await ShowAsync(cut, Dad);
+
+        await cut.Find(OpenLog).KeyDownAsync(Escape);
+
+        Assert.Equal(line, Prompt(cut));
+    }
+
+    // Looking up someone with nothing logged in between doesn't lose it: that line was only about them.
+    [Fact]
+    public async Task KeyDownEscape_InTheLogAfterSomeoneWithNothingLogged_SaysAgainWhatTheSpinLandedOn()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        await LandAsync(cut);
+        await ShowAsync(cut, Sam);
+        await ShowAsync(cut, Dad);
+
+        await cut.Find(OpenLog).KeyDownAsync(Escape);
+
+        Assert.Equal(LandedOnHook, Prompt(cut));
+    }
+
+    // Not while Core reads the next person's log: it's on its way, and opens in the place of the one that's there.
+    [Theory]
+    [InlineData(OpenLog)]
+    [InlineData(MemberList)]
+    public async Task KeyDownEscape_WhileReadingTheNextLog_ClosesNothing(string where)
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Dad);
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var show = ShowAsync(cut, Mom);
+
+        await cut.Find(where).KeyDownAsync(Escape);
+
+        Assert.Equal((ReadingTheLog, 3), (Prompt(cut), LogRows(cut).Count));
+        await cut.InvokeAsync(() => reading.SetResult(MomsLog));
+        await show;
+        Assert.Equal("Mom's watch log, newest first: 1 in all. Press Esc to go back.", Prompt(cut));
+    }
+
+    // Esc in the names stops a spin, as the line says Esc does, and moves no cursor.
+    [Fact]
+    public async Task KeyDownEscape_InTheNamesWhileTheTitlesGoBy_StopsTheSpin()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var spin = SpinAsync(cut);
+        await AdvanceAsync(OneSecond);
+
+        await cut.Find(MemberList).KeyDownAsync(Escape);
+
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        await RunToTheEndAsync(cut, spin);
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and no other
+    }
+
+    // The arrow keys pick the next name with a log open. Until Show, the log and the line are still Dad's, and the cursor
+    // stays in the names.
+    [Fact]
+    public async Task Change_NamePickedWithALogOpen_LeavesTheLogAndItsLine()
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Dad);
+
+        await cut.Find(MemberList).KeyDownAsync(new KeyboardEventArgs { Key = "ArrowDown" });
+        await PickMemberAsync(cut, Mom);
+
+        Assert.Equal((DadsLine, 3), (Prompt(cut), LogRows(cut).Count));
+        Assert.Equal("Mom", Chosen(cut.Find(MemberList)));
+        JSInterop.VerifyFocusAsyncInvoke(2); // the Look for box's, then the log's
+    }
+
+    // A search closes the log. It stays until Core answers, so nothing else shows there for a moment before the hits do.
+    // The log is gone for good: going back from the hits, there's the Can't Decide box and the names.
+    [Fact]
+    public async Task Submit_SearchedWithALogOpen_ClosesItOnceCoreAnswers()
+    {
+        var searched = new TaskCompletionSource<SearchResult>();
+        _catalog.Search = searched.Task;
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Dad);
+
+        var search = SubmitAsync(cut);
+
+        Assert.Equal(("Searching...", 3), (Prompt(cut), LogRows(cut).Count));
+        await cut.InvokeAsync(() => searched.SetResult(new SearchResult(SearchStatus.Searched, [Halloween], MoreMatched: false)));
+        await search;
+        Assert.Empty(cut.FindAll(".member-watch-log, .ask-the-clerk-names"));
+        Assert.Equal("1 movie. 1 is on the shelf.", Prompt(cut));
+        await Rows(cut)[0].KeyDownAsync(Escape);
+        await cut.Find(LookForBox).KeyDownAsync(Escape);
+        Assert.Empty(cut.FindAll(".member-watch-log"));
+        Assert.Single(cut.FindAll(Names));
+        Assert.True(BoxInSight(cut));
+        Assert.Equal(BeforeASearch, Prompt(cut));
+    }
+
+    // One that didn't run closes it too, and the Can't Decide box is back as it was, under the line that says what to fix,
+    // with the cursor in the Year box.
+    [Fact]
+    public async Task Submit_DidNotRunWithALogOpen_ClosesItWithTheBoxAsItWas()
+    {
+        _catalog.Spin = Landed(Hook);
+        _catalog.Search = DidNotRun(SearchStatus.NotAYear);
+        var cut = Render<AskTheClerk>();
+        var yearBox = ElementId(cut, YearBox);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+        await ShowAsync(cut, Dad);
+
+        await SubmitAsync(cut);
+
+        Assert.Empty(cut.FindAll(".member-watch-log"));
+        Assert.Single(cut.FindAll(Names));
+        Assert.True(BoxInSight(cut));
+        Assert.Equal((NotAYear, "Hook (1991)"), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("Comedy", "100", "PG", "7"), TheFour(cut));
+        AssertFocusedLast(yearBox, focuses: 3); // the Look for box, the log, then this
+    }
+
+    // Esc in the search starts over with a log open as without one: the log closes, the search and the Can't Decide box
+    // are clear, and the cursor is in the Look for box.
+    [Fact]
+    public async Task KeyDownEscape_InTheSearchWithALogOpen_ClosesItAndStartsOver()
+    {
+        _catalog.Spin = Landed(Hook);
+        var cut = Render<AskTheClerk>();
+        var lookFor = ElementId(cut, LookForBox);
+        await FillInAsync(cut, "curtis", "Horror", "1978", "R", DadsPicks);
+        await SetTheFourAsync(cut, "Comedy", "100", "PG", MomsPicks);
+        await LandAsync(cut);
+        await ShowAsync(cut, Dad);
+
+        await cut.Find(LookForBox).KeyDownAsync(Escape);
+
+        Assert.Empty(cut.FindAll(".member-watch-log"));
+        Assert.True(BoxInSight(cut));
+        Assert.Equal((BeforeASearch, NoMovie), (Prompt(cut), MovieShown(cut)));
+        Assert.Equal(("", "", "", ""), TheFour(cut));
+        Assert.Equal(("", "", "", "", ""), Boxes(cut));
+        AssertFocusedLast(lookFor, focuses: 3); // the Look for box, the log, then this
+    }
+
+    // Ask the Clerk takes no scans with a watch log open either, and its dialog leaves the log open, as it was.
+    [Fact]
+    public async Task Scanned_WithALogOpen_SaysWhichScreenTakesItAndLeavesItOpen()
+    {
+        var cut = Render<AskTheClerk>();
+        await ShowAsync(cut, Dad);
+        var log = cut.FindComponent<MemberWatchLog>().Instance;
+
+        await ScanAsync(cut, ScanKind.MemberCard, "MEM-004");
+
+        var dialog = Assert.IsType<Dialog>(_dialogs.Current);
+        Assert.Equal(
+            "Ask the Clerk doesn't take scans.\n\nPress F1 to check out, F2 to return a movie or F4 to add one, then scan again.",
+            dialog.Message);
+        await cut.InvokeAsync(() => _dialogs.Close(ok: true));
+        Assert.Same(log, cut.FindComponent<MemberWatchLog>().Instance);
+        Assert.Equal(DadsLine, Prompt(cut));
+        Assert.Equal([3], _history.MembersRead);
+    }
+
+    // While the screen is open, a failure goes to its ErrorBoundary, not to ErrorHub.
+    [Fact]
+    public async Task Show_ReadFails_HandsItToTheErrorBoundary()
+    {
+        _history.Reading = Task.FromException<IReadOnlyList<MemberViewing>>(new InvalidOperationException("The read failed."));
+        var cut = Render<AskTheClerk>();
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => PressShowAsync(cut));
+
+        Assert.Equal("The read failed.", thrown.Message);
+        Assert.False(_crashed);
+    }
+
+    // The read takes the token leaving cancels (NET-7).
+    [Fact]
+    public async Task Dispose_WhileReadingAWatchLog_CancelsTheRead()
+    {
+        _history.Reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>().Task;
+        var cut = Render<AskTheClerk>();
+        _ = PressShowAsync(cut);
+
+        await DisposeComponentsAsync();
+
+        Assert.True(_history.LastToken.IsCancellationRequested);
+    }
+
+    // ADR-0011: a watch log read after the clerk left, rather than cancelled, opens nothing and moves no cursor, to the
+    // log or, for someone with nothing logged, to the names.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Dispose_WatchLogAnswersAfterTheClerkLeft_ShowsNothing(bool anythingLogged)
+    {
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var cut = Render<AskTheClerk>();
+        var show = PressShowAsync(cut);
+        await DisposeComponentsAsync();
+
+        reading.SetResult(anythingLogged ? DadsLog : []);
+        await Renderer.Dispatcher.InvokeAsync(() => { }); // queued behind the screen's own continuation
+        await show;
+
+        JSInterop.VerifyFocusAsyncInvoke(); // the Look for box's, as the screen opened, and no other
+        Assert.Null(_dialogs.Current);
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
+    // #83's route: a read that fails after the clerk left has no screen to show it on, so it goes to ErrorHub, as the
+    // exception the read threw (OBS-4).
+    [Fact]
+    public async Task Dispose_WhileReadingAWatchLog_ReportsAFailureToErrorHub()
+    {
+        var reading = new TaskCompletionSource<IReadOnlyList<MemberViewing>>();
+        _history.Reading = reading.Task;
+        var cut = Render<AskTheClerk>();
+        var show = PressShowAsync(cut);
+        await DisposeComponentsAsync();
+        var failure = new InvalidOperationException("The read failed.");
+
+        reading.SetException(failure);
+        await show;
+
+        Assert.True(_crashed);
+        Assert.Equal([(LogLevel.Error, "Unhandled exception from AskTheClerk; reported to the shell", (Exception?)failure)], _errorLog.Entries);
+    }
+
     private static Task<SearchResult> Found(params MovieHit[] hits) =>
         Task.FromResult(new SearchResult(SearchStatus.Searched, hits, MoreMatched: false));
 
@@ -2272,6 +2979,31 @@ public sealed class AskTheClerkTests : BunitContext
             cut.Find(MinutesBox).GetAttribute("value") ?? "",
             cut.Find("#cant-decide-rating").GetAttribute("value") ?? "",
             cut.Find("#cant-decide-shelf").GetAttribute("value") ?? "");
+
+    // Someone's watch log, as the clerk asks for it: their name, then Show.
+    private async Task ShowAsync(IRenderedComponent<AskTheClerk> cut, MemberRow member)
+    {
+        await PickMemberAsync(cut, member);
+        await PressShowAsync(cut);
+    }
+
+    private static Task PickMemberAsync(IRenderedComponent<AskTheClerk> cut, MemberRow member) =>
+        cut.Find(MemberList).ChangeAsync(new ChangeEventArgs { Value = member.Id.ToString(CultureInfo.InvariantCulture) });
+
+    // Enter in the names, or Show. Nothing here opens a dialog, so a dialog fails the test before it waits.
+    private Task PressShowAsync(IRenderedComponent<AskTheClerk> cut)
+    {
+        var show = cut.Find(".ask-the-clerk-names").SubmitAsync();
+        Assert.Null(_dialogs.Current?.Message);
+        return show;
+    }
+
+    // Each row of the watch log that's open: the night, the movie and the stars.
+    private static List<List<string>> LogRows(IRenderedComponent<AskTheClerk> cut) =>
+        [.. cut.FindAll($"{OpenLog} tbody tr").Select(row => row.Children.Select(cell => cell.TextContent).ToList())];
+
+    // Whether the clerk sees the Can't Decide box, which stays in the page while a watch log is open.
+    private static bool BoxInSight(IRenderedComponent<AskTheClerk> cut) => !cut.Find(CantDecideBox).HasAttribute("hidden");
 
     // Types in each box and picks from each list, as the clerk does. A list takes its option's value, which is blank
     // for Any, and a shelf's Id for a shelf.

@@ -26,7 +26,7 @@
                     @foreach (var viewing in History.Viewings)
                     {
                         <tr>
-                            <td>@viewing.Night.ToString(NightFormat, CultureInfo.InvariantCulture)</td>
+                            <td>@LongDate.Of(viewing.Night)</td>
                             <td>@viewing.Member</td>
                             <td>@Said(viewing.Stars)</td>
                         </tr>
@@ -38,9 +38,6 @@
 </fieldset>
 
 @code {
-    // Such as "October 23, 2026", with the year, since a watch log goes back for years.
-    private const string NightFormat = "MMMM d, yyyy";
-
     // Always one decimal place, so an average never reads as one person's stars. A half goes up, as people round, so
     // 4.25 is 4.3, where F1 would make it 4.2.
     private const string AverageFormat = "0.0";

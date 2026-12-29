@@ -9,7 +9,7 @@
    The panel is its full size from the start, so nothing around it moves. Esc stops here, as the Shelves form's does,
    and the screen says what it clears. That only stops Blazor's handlers, so keyboard.js still hears Enter and F1 to
    F5. The box asks Core nothing and shows no dialog. *@
-<fieldset class="cant-decide" @onkeydown="OnKeyDownAsync" @onkeydown:stopPropagation="true">
+<fieldset class="cant-decide" hidden="@Hidden" @onkeydown="OnKeyDownAsync" @onkeydown:stopPropagation="true">
     <legend>Can't decide?</legend>
     <form class="field-row" @onsubmit="SpinAsync" @onsubmit:preventDefault>
         <label for="cant-decide-genre">Genre:</label>
@@ -96,6 +96,13 @@
     /// <summary>What the Shelf list holds after Any, in the order given, as <see cref="SearchChoices.Shelves"/> has them.</summary>
     [Parameter, EditorRequired]
     public IReadOnlyList<ShelfRow> Shelves { get; set; } = [];
+
+    /// <summary>
+    /// Whether the box is out of sight, while the screen shows something in its place, such as a member's watch log. It
+    /// stays in the page meanwhile, so its four limits and the movie it landed on are there when it's shown again.
+    /// </summary>
+    [Parameter]
+    public bool Hidden { get; set; }
 
     /// <summary>
     /// Called with the four limits when the clerk presses Spin, or Enter in any of them, for

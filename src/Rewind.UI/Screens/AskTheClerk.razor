@@ -4,6 +4,7 @@
 @using Microsoft.Extensions.Logging
 @inject ICatalogSearch Catalog
 @inject IDisplayShelves Shelves
+@inject IWatchHistory History
 @inject ILogger<AskTheClerk> Logger
 
 @* F3 Ask the Clerk (Build Plans 4.1 to 4.4): the clerk types part of a title, a name from the cast or the director,
@@ -12,15 +13,18 @@
    The list takes the room left under the search, so a bigger screen shows more of it. Enter or a double-click on a
    movie opens it in the list's place: its shelves, to put it on shelves and take it off them, and beside them its
    watch log, with who watched it and their stars. Once they close, the list is back as the search left it, with the
-   cursor on that movie's row. Each Esc goes one step back, as Intake's does. Esc in the shelves or the watch log closes
+   cursor on that movie's row. Each Esc goes one step back, as Intake's does. Esc in the shelves or beside them closes
    both, with nothing saved. Esc on the list puts the cursor back in the Look for box, which keeps what was typed, with
    the cursor where it was, after the text, so typing adds to it. A second Esc, in the search, clears it, to start a
    new search. Every Enter in the search searches: a text box submits the form by itself, and keyboard.js has Enter in a
    list do the same. While no search has an answer to show, the Can't Decide box is where the list goes, for a clerk
    with nothing to look for: Spin picks a movie that's on the shelf, and the line names it. Esc stops a spin, and with
-   none running, Esc in the box clears it. The search, what it found, the open movie and the movie the last spin landed
-   on live in these fields (ADR-0003), and the box's four limits and the movie it shows live in the box's, so leaving
-   the screen loses them all, and only Save in the shelves saves anything. *@
+   none running, Esc in the box clears it. Under the box are the names, every member's, for what one person has watched:
+   Show, or Enter in the list of them, opens that person's watch log in the box's place, with the names above it, so the
+   clerk can go on to the next person. Esc in the log or the names closes it, and the box is back as it was. A search
+   closes it too. The search, what it found, the open movie, the name picked, the open watch log and the movie the last
+   spin landed on live in these fields (ADR-0003), and the box's four limits and the movie it shows live in the box's,
+   so leaving the screen loses them all, and only Save in the shelves saves anything. *@
 <div class="ask-the-clerk">
     @* Esc is the form's: the list sits outside it, so Esc on the list never clears the search. While a movie is
        open, the search ignores the mouse and Tab, as the shell's screen does behind a dialog, so the clerk finishes
@@ -71,8 +75,31 @@
     else
     {
         @* It goes once a search has an answer to show, and Esc in that search brings a new one, with nothing set and no
-           movie in it. *@
-        <CantDecide @ref="_spinner" Genres="_choices.Genres" Shelves="_choices.Shelves" OnSpin="SpinAsync" OnEscape="OnSpinnerEscape" />
+           movie in it. While a member's watch log is open, it stays in the page out of sight, so it's as it was once the
+           log closes. *@
+        <CantDecide @ref="_spinner" Genres="_choices.Genres" Shelves="_choices.Shelves" Hidden="WatchLogOpen"
+                    OnSpin="SpinAsync" OnEscape="OnSpinnerEscape" />
+        @if (_choices.Members.Count > 0)
+        {
+            @* Show is the form's submit button, so Enter in the list presses it, as in the search. Like Spin, it isn't
+               drawn as the default button, since Search is. *@
+            <form class="field-row ask-the-clerk-names" @onsubmit="ShowWatchLogAsync" @onsubmit:preventDefault @onkeydown="OnNamesKeyDown">
+                <label for="ask-the-clerk-member">Watch log for:</label>
+                <select id="ask-the-clerk-member" @ref="_memberList" @bind="_memberId">
+                    @foreach (var member in _choices.Members)
+                    {
+                        <option value="@member.Id">@member.Name</option>
+                    }
+                </select>
+                <button type="submit">Show</button>
+            </form>
+        }
+        @if (WatchLogOpen && _memberLog is { } log)
+        {
+            @* Keyed by opening, which has a record of its own: the log takes the cursor once, as it opens, and starts at
+               the top. *@
+            <MemberWatchLog @key="log" Viewings="log.Viewings" OnEscape="OnWatchLogEscape" />
+        }
     }
     @if (_openMovie is { } open)
     {
@@ -110,6 +137,7 @@
 
     private ElementReference _textBox;
     private ElementReference _yearBox;
+    private ElementReference _memberList;
 
     // The box the cursor goes to once the screen has drawn, such as the Year box after a year that isn't one. Null
     // leaves it where it is.
@@ -130,8 +158,11 @@
     private string _rating = "";
     private string _shelf = "";
 
-    // What the Genre and Shelf lists hold after Any, the search's and the Can't Decide box's alike, in Core's order,
-    // read once, as the screen opens. Nothing until then.
+    // The Id of the member picked in the names, the first until the clerk picks another. Null while there are none.
+    private int? _memberId;
+
+    // What the Genre and Shelf lists hold after Any, the search's and the Can't Decide box's alike, and the names, each in
+    // Core's order, read once, as the screen opens. Nothing until then.
     private SearchChoices _choices = new([], [], []);
 
     // What the last search that ran found, until the next search or Esc in the search. Null before the first.
@@ -165,13 +196,22 @@
     // first. Only a landing changes it, so it outlasts a spin that was stopped or that nothing fit, and Esc.
     private int? _lastPickId;
 
+    // What Show read last: a member, with everything they've watched. Their watch log is open while there's anything in
+    // it, and with nothing in it, the line says so. Null before the first, and once a search, a spin or Esc has put it
+    // away.
+    private MemberLog? _memberLog;
+
     // What the line says in place of what the last search found, until the next search or spin, Esc or the next
     // movie's shelves: what to fix, for a search or a spin that didn't run, such as the year, what a spin came to, or
-    // the shelves a movie is on, once they're saved.
+    // the shelves a movie is on, once they're saved. A member's watch log has the line first, and leaves this as it is,
+    // so the line says it again once the log closes.
     private string? _notice;
 
     // Whether a movie is open, which puts the list out of sight and the search out of reach.
     private bool MovieOpen => _openMovie is not null;
+
+    // Whether a member's watch log is open, which puts the Can't Decide box out of sight.
+    private bool WatchLogOpen => _memberLog is { Viewings.Count: > 0 };
 
     // One line that always says what's happening or what to do next (UI-6).
     private string Prompt
@@ -186,6 +226,11 @@
             if (_openMovie is { } open)
             {
                 return open.Shelves.Count == 0 ? NoShelvesToTick : TickTheShelves;
+            }
+
+            if (_memberLog is { } log)
+            {
+                return Watched(log);
             }
 
             if (_notice is { } notice)
@@ -217,20 +262,24 @@
     // The shelf picked in the Shelf list, or null for Any.
     private ShelfRow? PickedShelf => _shelf == "" ? null : _choices.Shelves.Single(shelf => Choice(shelf) == _shelf);
 
+    // The member picked in the names, whose watch log Show reads.
+    private MemberRow PickedMember => _choices.Members.Single(member => member.Id == _memberId);
+
     // One call to Core, as the screen opens, for what the genre and shelf lists hold (ARCH-5), the search's and the
-    // Can't Decide box's alike. It waits in the busy line, as a search does, so a read that fails after the clerk has
-    // left goes to ErrorHub, rather than closing the screen they went to (#97). It's the only one, so a shelf that
-    // comes into season while the screen is open is in the lists the next time F3 opens.
+    // Can't Decide box's alike, and for the names. It waits in the busy line, as a search does, so a read that fails
+    // after the clerk has left goes to ErrorHub, rather than closing the screen they went to (#97). It's the only one, so
+    // a shelf that comes into season while the screen is open is in the lists the next time F3 opens.
     protected override async Task OnInitializedAsync()
     {
         if (await WhileBusyAsync("Reading the genres and shelves...", Catalog.ChoicesAsync, Closing) is { } choices)
         {
             _choices = choices;
+            _memberId = choices.Members.FirstOrDefault()?.Id;
         }
     }
 
-    // UI-3: the cursor starts in the Look for box, so the clerk can just type, and goes where a search, a spin or Esc
-    // sends it, or back to the movie's row once its shelves close. Only once the screen has drawn, so an answer that
+    // UI-3: the cursor starts in the Look for box, so the clerk can just type, and goes where a search, a spin, Show or
+    // Esc sends it, or back to the movie's row once its shelves close. Only once the screen has drawn, so an answer that
     // comes after the clerk left moves nothing.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -256,8 +305,8 @@
         }
     }
 
-    // A scan has no place here, so each kind gets the same dialog, saying where it goes, with the shelves open or not.
-    // An unknown barcode has had its chord from ScannerHub (HW-5).
+    // A scan has no place here, so each kind gets the same dialog, saying where it goes, with a movie or a watch log open
+    // or not. An unknown barcode has had its chord from ScannerHub (HW-5).
     protected override async Task OnScanAsync(Scan scan)
     {
         if (scan.Kind == ScanKind.Unknown)
@@ -279,7 +328,8 @@
     // Enter in any box or list, or the Search button: one call to Core for each search (ARCH-5), with the four boxes
     // and the Shelf list as they are. The boxes only cap what fits (SEC-5), and Core reads what was typed. Any in the
     // Shelf list searches every movie, whether it sits on a shelf or not. A second Enter while it searches is ignored,
-    // since the first one's answer is on its way, and so is one while a spin runs.
+    // since the first one's answer is on its way, and so is one while a spin runs. A member's watch log closes once Core
+    // has answered, whether the search ran or not.
     private async Task SearchAsync()
     {
         if (Busy)
@@ -291,6 +341,7 @@
         var shelf = PickedShelf;
         var result = await WhileBusyAsync(
             "Searching...", token => Catalog.SearchAsync(_text, _genre, _year, _rating, shelf?.Id, token), Closing);
+        _memberLog = null;
         switch (result)
         {
             case null:
@@ -332,6 +383,7 @@
             return;
         }
 
+        _memberLog = null; // someone with nothing logged, which only the line said
         _notice = null;
         var spin = await StoppableSpinAsync(spinner, limits);
         switch (spin)
@@ -401,22 +453,70 @@
         _notice = notice;
     }
 
-    // UI-3: Esc in the search clears it, with the three lists back on Any and the hits gone, and clears the Can't Decide
-    // box too, and the cursor goes back to the Look for box. While a spin runs, Esc stops it instead and clears nothing.
-    // Not while Core answers a search: the answer would land on a search that had been cleared.
-    private void OnSearchKeyDown(KeyboardEventArgs e)
+    // Show, or Enter in the names: one call to Core for everything the member picked has watched (ARCH-5). Their watch log
+    // opens in the Can't Decide box's place, or in the place of the last person's, and takes the cursor. For someone with
+    // nothing logged, no list opens, the last person's closes, and the cursor goes to the names, for the clerk to pick
+    // someone else. A press while the screen is busy is ignored, so a spin runs on, and a second press reads nothing.
+    private async Task ShowWatchLogAsync()
     {
-        if (e.Key != "Escape")
+        if (Busy)
         {
             return;
         }
 
+        var member = PickedMember;
+        var viewings = await WhileBusyAsync(
+            "Reading the watch log...", token => History.OfMemberAsync(member.Id, token), Closing);
+        if (viewings is null)
+        {
+            return; // the clerk left the screen before Core answered
+        }
+
+        _memberLog = new(member, viewings);
+        if (!WatchLogOpen)
+        {
+            _cursorTo = _memberList;
+        }
+    }
+
+    // UI-3: Esc in the search, the Can't Decide box, the names or a member's watch log, each with a step back of its own.
+    // While a spin runs, Esc in any of them stops it instead, as the line says, and clears nothing. While Core answers
+    // anything else, Esc does nothing: the answer would land on a screen that had been cleared.
+    private void GoBack(Action step)
+    {
         if (Busy)
         {
             _stopSpin?.Cancel();
             return;
         }
 
+        step();
+    }
+
+    private void OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            GoBack(StartOver);
+        }
+    }
+
+    private void OnNamesKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            GoBack(CloseWatchLog);
+        }
+    }
+
+    private void OnWatchLogEscape() => GoBack(CloseWatchLog);
+
+    private void OnSpinnerEscape() => GoBack(ClearSpinner);
+
+    // Esc in the search clears it, with the three lists back on Any and the hits or a member's watch log gone, and clears
+    // the Can't Decide box too, and the cursor goes back to the Look for box.
+    private void StartOver()
+    {
         _text = "";
         _genre = "";
         _year = "";
@@ -426,24 +526,13 @@
         ClearSpinner();
     }
 
-    // Esc in the Can't Decide box stops a running spin, as it does in the search. With none running, it clears the box
-    // alone, and what's typed in the search stays.
-    private void OnSpinnerEscape()
-    {
-        if (Busy)
-        {
-            _stopSpin?.Cancel();
-            return;
-        }
-
-        ClearSpinner();
-    }
-
-    // The box is back to how it opened, its four limits and its movie, with the line back to where it started and the
-    // cursor in the Look for box.
+    // Esc in the Can't Decide box clears it alone, and what's typed in the search stays. The box is back to how it opened,
+    // its four limits and its movie, with the line back to where it started, so not about anyone's watch log either, and
+    // the cursor in the Look for box.
     private void ClearSpinner()
     {
         _spinner?.Clear();
+        _memberLog = null;
         _notice = null;
         _cursorTo = _textBox;
     }
@@ -452,6 +541,21 @@
     // typed, and the browser puts the cursor back where it was, after the text, so typing adds to it. A second Esc,
     // in the search, starts over.
     private void BackToTheBox() => _cursorTo = _textBox;
+
+    // Esc in a member's watch log, or in the names, closes the log: the Can't Decide box is back as it was, the line says
+    // what it said before, and the cursor goes to the names, for the next person. With no log open, it goes to the Look
+    // for box, as from the list, and nothing is cleared.
+    private void CloseWatchLog()
+    {
+        if (!WatchLogOpen)
+        {
+            BackToTheBox();
+            return;
+        }
+
+        _memberLog = null;
+        _cursorTo = _memberList;
+    }
 
     // Enter or a double-click on a movie in the list: one call to Core for every shelf the movie can go on and its watch
     // log (ARCH-5), then the Shelves form in the list's place, with the watch log beside it. A second Enter while Core
@@ -542,6 +646,14 @@
             : $"Tonight's movie: {movie}. It's on the shelf. Press F1 to check it out, or Enter to spin again.";
     }
 
+    // Such as "Dad's watch log, newest first: 42 in all. Press Esc to go back." It says in all, and not movies, since a
+    // movie they watched twice is there twice. With nothing logged, it says where a watch log comes from.
+    private static string Watched(MemberLog log) => log.Viewings.Count == 0
+        ? $"{log.Member.Name} has no movies in the watch log yet. When one comes back at F2, say who watched it."
+        : string.Create(
+            CultureInfo.InvariantCulture,
+            $"{log.Member.Name}'s watch log, newest first: {log.Viewings.Count:N0} in all. Press Esc to go back.");
+
     // Whether none of the box's four is set, so a spin that nothing fits means nothing is on the shelf. Core reads a
     // limit of only spaces as blank, so the screen does too.
     private static bool NoneSet(CantDecide.Limits limits) =>
@@ -562,4 +674,7 @@
 
     // The movie that's open: every shelf it can go on, from which the form ticks the ones it sits on, and its watch log.
     private sealed record OpenMovie(MovieHit Movie, IReadOnlyList<MovieShelfRow> Shelves, MovieHistory History);
+
+    // A member, with everything they've watched, newest night first, or nothing for someone nobody has logged yet.
+    private sealed record MemberLog(MemberRow Member, IReadOnlyList<MemberViewing> Viewings);
 }
