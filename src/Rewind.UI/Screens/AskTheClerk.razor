@@ -262,6 +262,9 @@
     // The shelf picked in the Shelf list, or null for Any.
     private ShelfRow? PickedShelf => _shelf == "" ? null : _choices.Shelves.Single(shelf => Choice(shelf) == _shelf);
 
+    // The member picked in the names, whose watch log Show reads.
+    private MemberRow PickedMember => _choices.Members.Single(member => member.Id == _memberId);
+
     // One call to Core, as the screen opens, for what the genre and shelf lists hold (ARCH-5), the search's and the
     // Can't Decide box's alike, and for the names. It waits in the busy line, as a search does, so a read that fails
     // after the clerk has left goes to ErrorHub, rather than closing the screen they went to (#97). It's the only one, so
@@ -461,7 +464,7 @@
             return;
         }
 
-        var member = _choices.Members.Single(member => member.Id == _memberId);
+        var member = PickedMember;
         var viewings = await WhileBusyAsync(
             "Reading the watch log...", token => History.OfMemberAsync(member.Id, token), Closing);
         if (viewings is null)
