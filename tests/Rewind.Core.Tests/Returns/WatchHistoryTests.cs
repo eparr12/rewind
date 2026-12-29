@@ -1,14 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Logging.Abstractions;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
 using Rewind.Core.Data;
-using Rewind.Core.LateFees;
 using Rewind.Core.Members;
 using Rewind.Core.MovieNights;
 using Rewind.Core.Returns;
-using Rewind.Core.StoreManager;
 using Rewind.Core.Tests.Checkout;
 
 namespace Rewind.Core.Tests.Returns;
@@ -94,7 +91,7 @@ public sealed class WatchHistoryTests
         await AddFamilyAsync(rewind, ct);
         var halloween = await AddHalloweenAsync(rewind, ct);
         await RentAsync(rewind, ct, (Label, halloween));
-        await Desk(rewind).CheckInAsync(Label, ct);
+        await rewind.Desk().CheckInAsync(Label, ct);
 
         var log = await History(rewind).OfMovieAsync(halloween.Id, ct);
 
@@ -134,7 +131,7 @@ public sealed class WatchHistoryTests
         var halloween = Halloween();
         await AddCasesAsync(rewind, ct, (Label, [halloween]), (OtherLabel, [halloween]));
         await RentAsync(rewind, ct, (Label, halloween));
-        await Desk(rewind).CheckInAsync(Label, ct);
+        await rewind.Desk().CheckInAsync(Label, ct);
         await NextNightAsync(rewind, ct);
         await WatchAsync(rewind, OtherLabel, halloween, ct, new Watcher(family.Dad, 4));
         await LogAsync(rewind, Label, ct, new Watcher(family.Mom, 5));
@@ -184,8 +181,8 @@ public sealed class WatchHistoryTests
         await AddCasesAsync(rewind, ct, (Label, [halloween]), (OtherLabel, [jaws]));
         await AddViewingsAsync(rewind, 20, jaws, family.Mom, ct);
         await RentAsync(rewind, ct, (Label, halloween));
-        var rental = Assert.IsType<ReturnedRental>((await Desk(rewind).CheckInAsync(Label, ct)).Rental);
-        await Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [.. rental.People.Select(person => new Watcher(person.Id, null))], ct);
+        var rental = Assert.IsType<ReturnedRental>((await rewind.Desk().CheckInAsync(Label, ct)).Rental);
+        await rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [.. rental.People.Select(person => new Watcher(person.Id, null))], ct);
         await CountTheTablesAsync(rewind, ct);
 
         var log = await History(rewind, readBackwards).OfMovieAsync(halloween.Id, ct);
@@ -239,7 +236,7 @@ public sealed class WatchHistoryTests
         var family = await AddFamilyAsync(rewind, ct);
         var halloween = await AddHalloweenAsync(rewind, ct);
         await WatchAsync(rewind, Label, halloween, ct, new(family.Dad, 5), new(family.Mom, 4));
-        await Roster(rewind).SetActiveAsync(family.Mom, isActive: false, ct);
+        await rewind.Roster().SetActiveAsync(family.Mom, isActive: false, ct);
 
         var log = await History(rewind).OfMovieAsync(halloween.Id, ct);
 
@@ -295,7 +292,7 @@ public sealed class WatchHistoryTests
         var scream = new Movie { Title = "Scream", Year = 1996 };
         await AddCasesAsync(rewind, ct, ("RV-00001", [tommyBoy]), ("RV-00002", [halloween]), ("RV-00003", [jaws]), ("RV-00004", [scream]));
         await RentAsync(rewind, ct, ("RV-00001", tommyBoy));
-        await Desk(rewind).CheckInAsync("RV-00001", ct);
+        await rewind.Desk().CheckInAsync("RV-00001", ct);
         await NextNightAsync(rewind, ct);
         await RentAsync(rewind, ct, ("RV-00002", halloween), ("RV-00003", jaws));
         await RentAsync(rewind, ct, ("RV-00004", scream));
@@ -317,7 +314,7 @@ public sealed class WatchHistoryTests
         await rewind.StartAsync(ct);
         var family = await AddFamilyAsync(rewind, ct);
         await WatchAsync(rewind, Label, await AddHalloweenAsync(rewind, ct), ct, new Watcher(family.Mom, 4));
-        await Roster(rewind).SetActiveAsync(family.Mom, isActive: false, ct);
+        await rewind.Roster().SetActiveAsync(family.Mom, isActive: false, ct);
 
         var log = await History(rewind).OfMemberAsync(family.Mom, ct);
 
@@ -561,7 +558,7 @@ public sealed class WatchHistoryTests
     // night, unless one is open.
     private static async Task RentAsync(TempRewind rewind, CancellationToken cancellationToken, params (string Label, Movie Picked)[] cases)
     {
-        var counter = Counter(rewind);
+        var counter = rewind.Counter();
         var sale = Assert.IsType<OpenedSale>((await counter.StartAsync(DadsCard, cancellationToken)).Sale);
         var items = new List<TicketItem>();
         foreach (var (label, picked) in cases)
@@ -580,8 +577,8 @@ public sealed class WatchHistoryTests
     private static async Task LogAsync(TempRewind rewind, string label, CancellationToken cancellationToken, params Watcher[] watchers)
     {
         rewind.Time.Advance(AMinute);
-        var rental = Assert.IsType<ReturnedRental>((await Desk(rewind).CheckInAsync(label, cancellationToken)).Rental);
-        Assert.Equal(WatchLogStatus.Logged, await Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, watchers, cancellationToken));
+        var rental = Assert.IsType<ReturnedRental>((await rewind.Desk().CheckInAsync(label, cancellationToken)).Rental);
+        Assert.Equal(WatchLogStatus.Logged, await rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, watchers, cancellationToken));
     }
 
     private static async Task RetireAsync(TempRewind rewind, string label, CancellationToken cancellationToken)
@@ -593,24 +590,9 @@ public sealed class WatchHistoryTests
 
     private static async Task NextNightAsync(TempRewind rewind, CancellationToken cancellationToken)
     {
-        var closed = Assert.IsType<BusinessDayRow>((await Days(rewind).CloseAsync(cancellationToken)).Day);
+        var closed = Assert.IsType<BusinessDayRow>((await rewind.Days().CloseAsync(cancellationToken)).Day);
         rewind.Time.SetUtcNow(new DateTimeOffset(closed.OpenedAt + AWeek));
     }
-
-    private static CheckoutCounter Counter(TempRewind rewind) =>
-        new(
-            rewind.DbFactory,
-            Roster(rewind),
-            new LateFeeDraws(rewind.DbFactory, Days(rewind), rewind.Time, rewind.Random, NullLogger<LateFeeDraws>.Instance),
-            new StorePrices(rewind.DbFactory, NullLogger<StorePrices>.Instance),
-            rewind.Time,
-            NullLogger<CheckoutCounter>.Instance);
-
-    private static ReturnDesk Desk(TempRewind rewind) => new(rewind.DbFactory, Roster(rewind), rewind.Time, NullLogger<ReturnDesk>.Instance);
-
-    private static BusinessDays Days(TempRewind rewind) => new(rewind.DbFactory, rewind.Time, NullLogger<BusinessDays>.Instance);
-
-    private static MemberRoster Roster(TempRewind rewind) => new(rewind.DbFactory, NullLogger<MemberRoster>.Instance);
 
     // Dad rents. By Id the family runs Dad, Mom, ava, and the roster, which ignores case, puts ava first.
     private static async Task<Family> AddFamilyAsync(TempRewind rewind, CancellationToken cancellationToken)

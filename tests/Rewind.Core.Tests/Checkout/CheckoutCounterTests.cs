@@ -4,11 +4,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
 using Rewind.Core.Concessions;
-using Rewind.Core.Data;
 using Rewind.Core.LateFees;
 using Rewind.Core.Members;
 using Rewind.Core.Metadata;
-using Rewind.Core.MovieNights;
 using Rewind.Core.StoreManager;
 
 namespace Rewind.Core.Tests.Checkout;
@@ -32,7 +30,7 @@ public sealed class CheckoutCounterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var start = await Counter(rewind).StartAsync(MemberCard, ct);
+        var start = await rewind.Counter().StartAsync(MemberCard, ct);
 
         Assert.Equal(new SaleStart(SaleStartStatus.NoSuchMember, null), start);
         await AssertNothingDrawnAsync(rewind, ct);
@@ -47,7 +45,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, OverdueBag, ct, isActive: false);
 
-        var start = await Counter(rewind).StartAsync(MemberCard, ct);
+        var start = await rewind.Counter().StartAsync(MemberCard, ct);
 
         Assert.Equal(new SaleStart(SaleStartStatus.MemberInactive, null), start);
         await AssertNothingDrawnAsync(rewind, ct);
@@ -146,7 +144,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, OverdueBag, ct);
         var first = await StartedAsync(rewind, ct);
-        await Counter(rewind).CompleteAsync(TicketFor(first, [], [FeeLine(first)], 100), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(first, [], [FeeLine(first)], 100), ct);
 
         var second = await StartedAsync(rewind, ct);
 
@@ -163,10 +161,10 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, OverdueBag, ct);
         var paid = await StartedAsync(rewind, ct);
-        await Counter(rewind).CompleteAsync(TicketFor(paid, [], [FeeLine(paid)], 100), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(paid, [], [FeeLine(paid)], 100), ct);
         await AddMemberAsync(rewind, OverdueBag, ct, card: "MEM-002");
 
-        var start = await Counter(rewind).StartAsync("MEM-002", ct);
+        var start = await rewind.Counter().StartAsync("MEM-002", ct);
 
         Assert.Equal(100, start.Sale?.Fee?.PriceCents);
     }
@@ -230,7 +228,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, OverdueBag, ct);
         using var leaving = new CancellationTokenSource();
-        var counter = Counter(rewind, draws: new LeavesOnceDrawn(Draws(rewind), leaving));
+        var counter = rewind.Counter(draws: new LeavesOnceDrawn(rewind.Draws(), leaving));
 
         var start = await counter.StartAsync(MemberCard, leaving.Token);
 
@@ -249,7 +247,7 @@ public sealed class CheckoutCounterTests
         using var leaving = new CancellationTokenSource();
         await leaving.CancelAsync();
 
-        var start = () => Counter(rewind).StartAsync(MemberCard, leaving.Token);
+        var start = () => rewind.Counter().StartAsync(MemberCard, leaving.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(start);
         await AssertNothingDrawnAsync(rewind, ct);
@@ -265,9 +263,9 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, ClearBag, ct);
         using var leaving = new CancellationTokenSource();
-        var draws = new HearsTheToken(Draws(rewind));
+        var draws = new HearsTheToken(rewind.Draws());
 
-        await Counter(rewind, draws: draws).StartAsync(MemberCard, leaving.Token);
+        await rewind.Counter(draws: draws).StartAsync(MemberCard, leaving.Token);
 
         Assert.Equal(leaving.Token, draws.Token);
     }
@@ -280,7 +278,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
 
         // NET-1: null on purpose, past the compiler's check, since this tests what StartAsync does with one.
-        var start = () => Counter(rewind).StartAsync(null!, ct);
+        var start = () => rewind.Counter().StartAsync(null!, ct);
 
         var refusal = await Assert.ThrowsAsync<ArgumentNullException>(start);
         Assert.Equal("cardBarcode", refusal.ParamName);
@@ -340,7 +338,7 @@ public sealed class CheckoutCounterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var scan = await Counter(rewind).ScanCaseAsync(Label, ct);
+        var scan = await rewind.Counter().ScanCaseAsync(Label, ct);
 
         Assert.Equal(new CaseScan(CaseScanStatus.NoSuchCase, null), scan);
     }
@@ -353,7 +351,7 @@ public sealed class CheckoutCounterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var scan = await Counter(rewind, new NoDatabase("The checkout counter")).ScanCaseAsync(MemberCard, ct);
+        var scan = await rewind.Counter(new NoDatabase("The checkout counter")).ScanCaseAsync(MemberCard, ct);
 
         Assert.Equal(new CaseScan(CaseScanStatus.NoSuchCase, null), scan);
     }
@@ -369,7 +367,7 @@ public sealed class CheckoutCounterTests
         var (caseId, _) = await AddCaseAsync(rewind, Label, Halloween, ct);
         await SetStatusAsync(rewind, caseId, status, ct);
 
-        var scan = await Counter(rewind).ScanCaseAsync(Label, ct);
+        var scan = await rewind.Counter().ScanCaseAsync(Label, ct);
 
         Assert.Equal(new CaseScan(CaseScanStatus.NotOnShelf, null), scan);
     }
@@ -383,7 +381,7 @@ public sealed class CheckoutCounterTests
         using var leaving = new CancellationTokenSource();
         await leaving.CancelAsync();
 
-        var scan = () => Counter(rewind).ScanCaseAsync(Label, leaving.Token);
+        var scan = () => rewind.Counter().ScanCaseAsync(Label, leaving.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(scan);
     }
@@ -396,7 +394,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
 
         // NET-1: null on purpose, past the compiler's check, since this tests what ScanCaseAsync does with one.
-        var scan = () => Counter(rewind).ScanCaseAsync(null!, ct);
+        var scan = () => rewind.Counter().ScanCaseAsync(null!, ct);
 
         var refusal = await Assert.ThrowsAsync<ArgumentNullException>(scan);
         Assert.Equal("storeLabel", refusal.ParamName);
@@ -412,7 +410,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         var ticket = await DoneWhenTicketAsync(rewind, ct);
 
-        var result = await Counter(rewind).CompleteAsync(ticket, ct);
+        var result = await rewind.Counter().CompleteAsync(ticket, ct);
 
         Assert.Equal((SaleStatus.Completed, 400), (result.Status, result.TotalCents));
         var sale = Assert.IsType<CompletedSale>(result.Sale);
@@ -430,7 +428,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         var ticket = await DoneWhenTicketAsync(rewind, ct);
 
-        var result = await Counter(rewind).CompleteAsync(ticket, ct);
+        var result = await rewind.Counter().CompleteAsync(ticket, ct);
 
         await using var db = rewind.OpenDb();
         var rental = await db.Rentals.AsNoTracking().Include(r => r.Items).Include(r => r.Lines).SingleAsync(ct);
@@ -453,7 +451,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         var ticket = await DoneWhenTicketAsync(rewind, ct);
 
-        await Counter(rewind).CompleteAsync(ticket, ct);
+        await rewind.Counter().CompleteAsync(ticket, ct);
 
         await using var db = rewind.OpenDb();
         var rentedAt = await db.Rentals.AsNoTracking().Select(r => r.RentedAt).SingleAsync(ct);
@@ -469,7 +467,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         var ticket = await DoneWhenTicketAsync(rewind, ct) with { CashTenderedCents = 400 };
 
-        var result = await Counter(rewind).CompleteAsync(ticket, ct);
+        var result = await rewind.Counter().CompleteAsync(ticket, ct);
 
         var sale = Assert.IsType<CompletedSale>(result.Sale);
         Assert.Equal(0, sale.ChangeCents);
@@ -486,7 +484,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         var ticket = await DoneWhenTicketAsync(rewind, ct) with { CashTenderedCents = 399 };
 
-        var result = await Counter(rewind).CompleteAsync(ticket, ct);
+        var result = await rewind.Counter().CompleteAsync(ticket, ct);
 
         Assert.Equal(new SaleResult(SaleStatus.CashShort, 400, null, null), result);
         await AssertNothingSavedAsync(rewind, ct);
@@ -502,7 +500,7 @@ public sealed class CheckoutCounterTests
         await AddMemberAsync(rewind, ClearBag, ct);
         var sale = await StartedAsync(rewind, ct);
 
-        var result = await Counter(rewind).CompleteAsync(TicketFor(sale, [], [], 1000), ct);
+        var result = await rewind.Counter().CompleteAsync(TicketFor(sale, [], [], 1000), ct);
 
         Assert.Equal(new SaleResult(SaleStatus.EmptyTicket, 0, null, null), result);
         await AssertNothingSavedAsync(rewind, ct);
@@ -519,7 +517,7 @@ public sealed class CheckoutCounterTests
         var snack = await AddSnackAsync(rewind, ct);
         var sale = await StartedAsync(rewind, ct);
 
-        var result = await Counter(rewind).CompleteAsync(TicketFor(sale, [], [SnackLine(snack)], 100), ct);
+        var result = await rewind.Counter().CompleteAsync(TicketFor(sale, [], [SnackLine(snack)], 100), ct);
 
         Assert.Equal(SaleStatus.Completed, result.Status);
         await using var db = rewind.OpenDb();
@@ -536,7 +534,7 @@ public sealed class CheckoutCounterTests
         await AddMemberAsync(rewind, OverdueBag, ct);
         var sale = await StartedAsync(rewind, ct);
 
-        var result = await Counter(rewind).CompleteAsync(TicketFor(sale, [], [FeeLine(sale)], 100), ct);
+        var result = await rewind.Counter().CompleteAsync(TicketFor(sale, [], [FeeLine(sale)], 100), ct);
 
         Assert.Equal(SaleStatus.Completed, result.Status);
         await using var db = rewind.OpenDb();
@@ -554,7 +552,7 @@ public sealed class CheckoutCounterTests
         await AddCaseAsync(rewind, Label, [new Movie { Title = new string('x', TmdbClient.MaxNameLength), Year = 1978 }], ct);
         var sale = await StartedAsync(rewind, ct);
 
-        var result = await Counter(rewind).CompleteAsync(TicketFor(sale, [], [FeeLine(sale)], 100), ct);
+        var result = await rewind.Counter().CompleteAsync(TicketFor(sale, [], [FeeLine(sale)], 100), ct);
 
         Assert.Equal(SaleStatus.Completed, result.Status);
         await using var db = rewind.OpenDb();
@@ -574,7 +572,7 @@ public sealed class CheckoutCounterTests
         var caseId = ticket.Items[0].CaseId;
         var flips = rewind.ContextsWith(new BeforeEachTransaction(token => SetStatusAsync(rewind, caseId, CaseStatus.Retired, token)));
 
-        var result = await Counter(rewind, flips).CompleteAsync(ticket, ct);
+        var result = await rewind.Counter(flips).CompleteAsync(ticket, ct);
 
         Assert.Equal(new SaleResult(SaleStatus.NotOnShelf, 400, Label, null), result);
         await AssertNothingSavedAsync(rewind, ct);
@@ -599,7 +597,7 @@ public sealed class CheckoutCounterTests
             new TicketItem(secondCase, OtherLabel, secondMovies[0], "Tommy Boy", 1995, 200),
         ];
 
-        var result = await Counter(rewind).CompleteAsync(TicketFor(sale, items, [], 1000), ct);
+        var result = await rewind.Counter().CompleteAsync(TicketFor(sale, items, [], 1000), ct);
 
         Assert.Equal(new SaleResult(SaleStatus.NotOnShelf, 400, OtherLabel, null), result);
         Assert.Equal(CaseStatus.OnShelf, await StatusOfAsync(rewind, firstCase, ct));
@@ -618,11 +616,11 @@ public sealed class CheckoutCounterTests
         var snack = await AddSnackAsync(rewind, ct);
         var bar = new ConcessionBar(rewind.DbFactory, NullLogger<ConcessionBar>.Instance);
         var sale = await StartedAsync(rewind, ct);
-        await Counter(rewind).CompleteAsync(TicketFor(sale, [], [SnackLine(snack)], 1000), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(sale, [], [SnackLine(snack)], 1000), ct);
 
         await bar.SetPriceAsync(snack.Id, "1.50", ct);
         var repriced = Assert.IsType<ConcessionRow>(await bar.FindByCodeAsync(snack.Code, ct));
-        await Counter(rewind).CompleteAsync(TicketFor(await StartedAsync(rewind, ct), [], [SnackLine(repriced)], 1000), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(await StartedAsync(rewind, ct), [], [SnackLine(repriced)], 1000), ct);
 
         await using var db = rewind.OpenDb();
         Assert.Equal([100, 150], await db.SaleLines.AsNoTracking().OrderBy(l => l.Id).Select(l => l.PriceCents).ToListAsync(ct));
@@ -640,12 +638,12 @@ public sealed class CheckoutCounterTests
         await AddCaseAsync(rewind, OtherLabel, [new Movie { Title = "Tommy Boy", Year = 1995 }], ct);
         var earlier = await StartedAsync(rewind, ct);
         var first = ItemFor(await FoundAsync(rewind, Label, ct), earlier);
-        await Counter(rewind).CompleteAsync(TicketFor(earlier, [first], [], 1000), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(earlier, [first], [], 1000), ct);
 
         await SavePricesAsync(rewind, "3.00", "1.00", ct);
         var later = await StartedAsync(rewind, ct);
         var second = ItemFor(await FoundAsync(rewind, OtherLabel, ct), later);
-        await Counter(rewind).CompleteAsync(TicketFor(later, [second], [], 1000), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(later, [second], [], 1000), ct);
 
         await using var db = rewind.OpenDb();
         Assert.Equal([200, 300], await db.RentalItems.AsNoTracking().OrderBy(i => i.Id).Select(i => i.PriceCents).ToListAsync(ct));
@@ -660,7 +658,7 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
         var ticket = await DoneWhenTicketAsync(rewind, ct);
         using var leaving = new CancellationTokenSource();
-        var counter = Counter(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var counter = rewind.Counter(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var complete = () => counter.CompleteAsync(ticket, leaving.Token);
 
@@ -680,10 +678,10 @@ public sealed class CheckoutCounterTests
         await AddMemberAsync(rewind, OverdueBag, ct);
         await AddCaseAsync(rewind, Label, Halloween, ct);
         var sale = await StartedAsync(rewind, ct);
-        await Counter(rewind).CompleteAsync(TicketFor(sale, [], [FeeLine(sale)], 100), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(sale, [], [FeeLine(sale)], 100), ct);
         var found = await FoundAsync(rewind, Label, ct);
 
-        var complete = () => Counter(rewind).CompleteAsync(TicketFor(sale, [ItemFor(found, sale)], [FeeLine(sale)], 1000), ct);
+        var complete = () => rewind.Counter().CompleteAsync(TicketFor(sale, [ItemFor(found, sale)], [FeeLine(sale)], 1000), ct);
 
         await SqliteAssert.RefusesAsync(SqliteConstraint.Unique, complete);
         await using var db = rewind.OpenDb();
@@ -704,10 +702,10 @@ public sealed class CheckoutCounterTests
         await AddCaseAsync(rewind, Label, [new Movie { Title = "Scream", Year = 1996 }, new Movie { Title = "Halloween", Year = 1978 }], ct);
         var sale = await StartedAsync(rewind, ct);
         var found = await FoundAsync(rewind, Label, ct);
-        await Counter(rewind).CompleteAsync(TicketFor(sale, [ItemFor(found, sale)], [], 1000), ct);
+        await rewind.Counter().CompleteAsync(TicketFor(sale, [ItemFor(found, sale)], [], 1000), ct);
         await SetStatusAsync(rewind, found.CaseId, CaseStatus.OnShelf, ct);
 
-        var complete = () => Counter(rewind).CompleteAsync(TicketFor(sale, [ItemFor(found, sale, pick: 1)], [], 1000), ct);
+        var complete = () => rewind.Counter().CompleteAsync(TicketFor(sale, [ItemFor(found, sale, pick: 1)], [], 1000), ct);
 
         await SqliteAssert.RefusesAsync(SqliteConstraint.Unique, complete);
         await using var db = rewind.OpenDb();
@@ -725,7 +723,7 @@ public sealed class CheckoutCounterTests
         var ticket = await DoneWhenTicketAsync(rewind, ct);
         var log = new ListLogger<CheckoutCounter>();
 
-        await Counter(rewind, logger: log).CompleteAsync(ticket, ct);
+        await rewind.Counter(logger: log).CompleteAsync(ticket, ct);
 
         Assert.Equal(
             [(LogLevel.Information, "Completed rental 1 for member 1 on business day 1: items 1, lines 2, total 400, cash 1000, change 600", (Exception?)null)],
@@ -742,7 +740,7 @@ public sealed class CheckoutCounterTests
         var ticket = await DoneWhenTicketAsync(rewind, ct) with { CashTenderedCents = 399 };
         var log = new ListLogger<CheckoutCounter>();
 
-        await Counter(rewind, logger: log).CompleteAsync(ticket, ct);
+        await rewind.Counter(logger: log).CompleteAsync(ticket, ct);
 
         Assert.Empty(log.Entries);
     }
@@ -755,37 +753,21 @@ public sealed class CheckoutCounterTests
         await rewind.StartAsync(ct);
 
         // NET-1: null on purpose, past the compiler's check, since this tests what CompleteAsync does with one.
-        var complete = () => Counter(rewind).CompleteAsync(null!, ct);
+        var complete = () => rewind.Counter().CompleteAsync(null!, ct);
 
         var refusal = await Assert.ThrowsAsync<ArgumentNullException>(complete);
         Assert.Equal("ticket", refusal.ParamName);
     }
 
-    private static CheckoutCounter Counter(
-        TempRewind rewind,
-        IDbContextFactory<RewindDb>? dbFactory = null,
-        ILateFeeDraws? draws = null,
-        ILogger<CheckoutCounter>? logger = null) =>
-        new(
-            dbFactory ?? rewind.DbFactory,
-            new MemberRoster(rewind.DbFactory, NullLogger<MemberRoster>.Instance),
-            draws ?? Draws(rewind),
-            new StorePrices(rewind.DbFactory, NullLogger<StorePrices>.Instance),
-            rewind.Time,
-            logger ?? NullLogger<CheckoutCounter>.Instance);
-
-    private static LateFeeDraws Draws(TempRewind rewind) =>
-        new(rewind.DbFactory, new BusinessDays(rewind.DbFactory, rewind.Time, NullLogger<BusinessDays>.Instance), rewind.Time, rewind.Random, NullLogger<LateFeeDraws>.Instance);
-
     private static async Task<OpenedSale> StartedAsync(TempRewind rewind, CancellationToken cancellationToken)
     {
-        var start = await Counter(rewind).StartAsync(MemberCard, cancellationToken);
+        var start = await rewind.Counter().StartAsync(MemberCard, cancellationToken);
         return Assert.IsType<OpenedSale>(start.Sale);
     }
 
     private static async Task<CaseToRent> FoundAsync(TempRewind rewind, string label, CancellationToken cancellationToken)
     {
-        var scan = await Counter(rewind).ScanCaseAsync(label, cancellationToken);
+        var scan = await rewind.Counter().ScanCaseAsync(label, cancellationToken);
         return Assert.IsType<CaseToRent>(scan.Case);
     }
 

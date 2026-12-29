@@ -6,7 +6,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Rewind.Core.Catalog;
 using Rewind.Core.Data;
-using Rewind.Core.Members;
 using Rewind.Core.Metadata;
 using Rewind.Core.MovieNights;
 using Rewind.Core.Returns;
@@ -1035,7 +1034,7 @@ public sealed class DisplayShelvesTests
         await rewind.StartAsync(ct);
         var dad = await AddMemberAsync(rewind, "Dad", "MEM-001", ct);
         var mom = await AddMemberAsync(rewind, "Mom", "MEM-002", ct);
-        await Roster(rewind).SetActiveAsync(mom.MemberId, isActive: false, ct);
+        await rewind.Roster().SetActiveAsync(mom.MemberId, isActive: false, ct);
 
         var tonight = await Shelves(rewind).ListTonightsAsync(ct);
 
@@ -1070,7 +1069,7 @@ public sealed class DisplayShelvesTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var grandpa = await AddMemberAsync(rewind, "Grampa", "MEM-001", ct);
-        await Roster(rewind).RenameAsync(grandpa.MemberId, "Grandpa Joe", ct);
+        await rewind.Roster().RenameAsync(grandpa.MemberId, "Grandpa Joe", ct);
 
         var tonight = await Shelves(rewind).ListTonightsAsync(ct);
 
@@ -1141,7 +1140,7 @@ public sealed class DisplayShelvesTests
         await AddShelfAsync(rewind, "Spooky Season", Halloween, ct, isActive: false);
         var dad = await AddMemberAsync(rewind, "Dad", "MEM-001", ct);
         var mom = await AddMemberAsync(rewind, "Mom", "MEM-002", ct);
-        await Roster(rewind).SetActiveAsync(mom.MemberId, isActive: false, ct);
+        await rewind.Roster().SetActiveAsync(mom.MemberId, isActive: false, ct);
         var movie = await AddMovieAsync(rewind, "The Nightmare Before Christmas", 1993, ct);
 
         var shelves = await Shelves(rewind).ListMovieShelvesAsync(movie, ct);
@@ -1299,7 +1298,7 @@ public sealed class DisplayShelvesTests
         var shelves = Shelves(rewind);
         await shelves.SetMovieShelvesAsync(movie, [christmasId], ct);
         await shelves.SetActiveAsync(halloweenId, isActive: true, ct);
-        await Roster(rewind).SetActiveAsync(mom.MemberId, isActive: true, ct);
+        await rewind.Roster().SetActiveAsync(mom.MemberId, isActive: true, ct);
 
         var shelvesNow = await shelves.ListMovieShelvesAsync(movie, ct);
 
@@ -1355,7 +1354,7 @@ public sealed class DisplayShelvesTests
         var halloweenId = await AddShelfAsync(rewind, "Halloween", Halloween, ct, isActive: false);
         var christmasId = await AddShelfAsync(rewind, "Christmas", Christmas, ct);
         var mom = await AddMemberAsync(rewind, "Mom", "MEM-001", ct);
-        await Roster(rewind).SetActiveAsync(mom.MemberId, isActive: false, ct);
+        await rewind.Roster().SetActiveAsync(mom.MemberId, isActive: false, ct);
         var movie = await AddMovieAsync(rewind, "The Nightmare Before Christmas", 1993, ct);
         await PutOnAsync(rewind, christmasId, movie, ct);
         var shelfId = shelf switch
@@ -1550,7 +1549,7 @@ public sealed class DisplayShelvesTests
         TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<DisplayShelves>? logger = null)
     {
         var contexts = dbFactory ?? rewind.DbFactory;
-        var days = new BusinessDays(contexts, rewind.Time, NullLogger<BusinessDays>.Instance);
+        var days = rewind.Days(contexts);
         return new(contexts, days, rewind.Time, logger ?? NullLogger<DisplayShelves>.Instance);
     }
 
@@ -1611,15 +1610,13 @@ public sealed class DisplayShelvesTests
     // the same save (ADR-0015). One saved straight to the database would have none.
     private static async Task<StaffPicks> AddMemberAsync(TempRewind rewind, string name, string card, CancellationToken cancellationToken)
     {
-        var added = await Roster(rewind).AddAsync(name, card, cancellationToken);
+        var added = await rewind.Roster().AddAsync(name, card, cancellationToken);
         Assert.NotNull(added.Member);
         var memberId = added.Member.Id;
         await using var db = rewind.OpenDb();
         var shelfId = await db.Shelves.Where(s => s.MemberId == memberId).Select(s => s.Id).SingleAsync(cancellationToken);
         return new StaffPicks(memberId, shelfId);
     }
-
-    private static MemberRoster Roster(TempRewind rewind) => new(rewind.DbFactory, NullLogger<MemberRoster>.Instance);
 
     // Three seasonal shelves, each in season on TempRewind's October 23, and four members, each with their Staff Picks.
     // Neither the order they're added in nor its reverse is the list's, and a name in lower case sorts one way when
@@ -1659,7 +1656,7 @@ public sealed class DisplayShelvesTests
         await PutOnAsync(rewind, halloweenId, movie, cancellationToken);
         await PutOnAsync(rewind, mom.ShelfId, movie, cancellationToken);
         await Shelves(rewind).SetActiveAsync(halloweenId, isActive: false, cancellationToken);
-        await Roster(rewind).SetActiveAsync(mom.MemberId, isActive: false, cancellationToken);
+        await rewind.Roster().SetActiveAsync(mom.MemberId, isActive: false, cancellationToken);
         return (halloweenId, christmasId, mom, movie);
     }
 
@@ -1713,7 +1710,7 @@ public sealed class DisplayShelvesTests
     {
         var posters = new Posters(Options.Create(rewind.Paths), NullLogger<Posters>.Instance);
         var history = new WatchHistory(rewind.DbFactory, rewind.Time);
-        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), Roster(rewind), history, posters, rewind.Time, rewind.Random);
+        var search = new CatalogSearch(rewind.DbFactory, Shelves(rewind), rewind.Roster(), history, posters, rewind.Time, rewind.Random);
         var found = await search.SearchAsync(null, null, null, null, shelfId, cancellationToken);
         return [.. found.Hits.Select(hit => hit.MovieId)];
     }

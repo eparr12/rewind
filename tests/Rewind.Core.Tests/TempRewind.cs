@@ -4,17 +4,29 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Rewind.Core.Checkout;
 using Rewind.Core.Data;
 using Rewind.Core.Devices;
+using Rewind.Core.LateFees;
+using Rewind.Core.Members;
+using Rewind.Core.MovieNights;
+using Rewind.Core.Returns;
+using Rewind.Core.StoreManager;
 
 namespace Rewind.Core.Tests;
 
 /// <summary>
 /// A throwaway Rewind folder for one test. Rewind.Core starts the way Program.cs starts it,
 /// over real SQLite files (TEST-3), and the clock is fake (TEST-4), and so are the PC's drives
-/// (TEST-5). Every test makes its own, so tests never share a database (TEST-7).
+/// (TEST-5). Every test makes its own, so tests never share a database (TEST-7). It also builds
+/// the services that several test classes need: the backups, the checkout counter, the return
+/// desk, the business days, the member roster and the late fee draws. Each is a new one every
+/// time, over the live database, with the fake clock, the seeded Random and no log, except for
+/// what a test hands in. They're built in one place so that a new constructor parameter changes
+/// one line (GEN-8).
 /// </summary>
 internal sealed class TempRewind : IAsyncDisposable
 {
@@ -85,6 +97,44 @@ internal sealed class TempRewind : IAsyncDisposable
                 : new SqliteConnectionStringBuilder(RewindDb.ConnectionStringFor(Paths.Database)) { Pooling = false }.ToString(),
             interceptor,
             warnings);
+
+    /// <summary>
+    /// Contexts a test hands in go to the counter and not to the services inside it, as with <see cref="Draws"/>.
+    /// </summary>
+    public CheckoutCounter Counter(
+        IDbContextFactory<RewindDb>? dbFactory = null,
+        ILateFeeDraws? draws = null,
+        ILogger<CheckoutCounter>? logger = null) =>
+        new(
+            dbFactory ?? DbFactory,
+            Roster(),
+            draws ?? Draws(),
+            new StorePrices(DbFactory, NullLogger<StorePrices>.Instance),
+            Time,
+            logger ?? NullLogger<CheckoutCounter>.Instance);
+
+    /// <summary>
+    /// Contexts a test hands in go to the desk and not to the roster inside it, as with <see cref="Draws"/>.
+    /// </summary>
+    public ReturnDesk Desk(IDbContextFactory<RewindDb>? dbFactory = null, ILogger<ReturnDesk>? logger = null) =>
+        new(dbFactory ?? DbFactory, Roster(), Time, logger ?? NullLogger<ReturnDesk>.Instance);
+
+    public BusinessDays Days(IDbContextFactory<RewindDb>? dbFactory = null, ILogger<BusinessDays>? logger = null) =>
+        new(dbFactory ?? DbFactory, Time, logger ?? NullLogger<BusinessDays>.Instance);
+
+    public MemberRoster Roster(IDbContextFactory<RewindDb>? dbFactory = null, ILogger<MemberRoster>? logger = null) =>
+        new(dbFactory ?? DbFactory, logger ?? NullLogger<MemberRoster>.Instance);
+
+    /// <summary>
+    /// Contexts a test hands in go to the draws and not to the business days inside them, which keep the live
+    /// database's. The night is saved before the draw, so a test's <see cref="BeforeEachSave"/> would otherwise go
+    /// off at the night's save, and the test would still pass while showing nothing about the draw's.
+    /// </summary>
+    public LateFeeDraws Draws(
+        IDbContextFactory<RewindDb>? dbFactory = null,
+        ILogger<LateFeeDraws>? logger = null,
+        Random? random = null) =>
+        new(dbFactory ?? DbFactory, Days(), Time, random ?? Random, logger ?? NullLogger<LateFeeDraws>.Instance);
 
     /// <summary>The drives that the Rewind.Core StartAsync started hands to services, which are <see cref="Drives"/>.</summary>
     public IDrives HostDrives => _hosts[^1].Services.GetRequiredService<IDrives>();

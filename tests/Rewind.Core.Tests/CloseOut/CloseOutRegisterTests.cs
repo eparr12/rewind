@@ -1,7 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
@@ -47,7 +46,7 @@ public sealed class CloseOutRegisterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         await AddCaseAsync(rewind, ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         using var closeOut = CloseOutFor(rewind);
 
@@ -66,7 +65,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
         using var closeOut = CloseOutFor(rewind);
         var first = await closeOut.RunAsync(ct);
         var closedAt = Now(rewind);
@@ -88,7 +87,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
         var logs = new Logs();
         using var closeOut = CloseOutFor(rewind, logs: logs);
@@ -112,7 +111,7 @@ public sealed class CloseOutRegisterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         await RentLastWeekAsync(rewind, ct);
-        Assert.Equal(CheckInStatus.CheckedIn, (await Desk(rewind).CheckInAsync(Label, ct)).Status);
+        Assert.Equal(CheckInStatus.CheckedIn, (await rewind.Desk().CheckInAsync(Label, ct)).Status);
         using var closeOut = CloseOutFor(rewind);
 
         var report = await closeOut.RunAsync(ct);
@@ -129,7 +128,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromHours(3));
         using var closeOut = CloseOutFor(rewind);
 
@@ -148,9 +147,9 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var lastWeek = await Days(rewind).OpenOrCurrentAsync(ct);
+        var lastWeek = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(7));
-        var tonight = await Days(rewind).OpenOrCurrentAsync(ct);
+        var tonight = await rewind.Days().OpenOrCurrentAsync(ct);
         var endedAt = Now(rewind);
         rewind.Time.Advance(TimeSpan.FromHours(3));
         using var closeOut = CloseOutFor(rewind);
@@ -169,7 +168,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         await File.WriteAllTextAsync(rewind.Paths.Backups, "", ct);
         var logs = new Logs();
@@ -193,7 +192,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
         await File.WriteAllTextAsync(rewind.Paths.Outbox, "", ct);
@@ -221,7 +220,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         var drive = rewind.Drives.PlugInBackupDrive("E");
         var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
         await using var held = new FileStream(Path.Combine(rewind.Paths.Backups, LastWeek), FileMode.Open, FileAccess.Read, FileShare.None);
@@ -248,7 +247,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         var drive = rewind.Drives.PlugInBackupDrive("E");
         await File.WriteAllTextAsync(Path.Combine(drive, Path.GetFileName(rewind.Paths.Root)), "", ct);
         var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
@@ -277,7 +276,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         Directory.CreateDirectory(rewind.Paths.Backups);
         using var unlistable = Unlistable.Make(rewind.Paths.Backups);
         var logs = new Logs();
@@ -303,7 +302,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
         var drive = rewind.Drives.PlugInBackupDrive("E");
         using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new BeforeEachSave(_ => throw new IOException("The disk is gone."))));
 
@@ -324,7 +323,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         var drive = rewind.Drives.PlugInBackupDrive("E");
         var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
         using var closeOut = CloseOutFor(rewind);
@@ -344,7 +343,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
         var drive = rewind.Drives.PlugInBackupDrive("E");
         using var leaving = new CancellationTokenSource();
         using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
@@ -366,7 +365,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         using var leaving = new CancellationTokenSource();
         var saves = 0;
         using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new BeforeEachSave(_ => Interlocked.Increment(ref saves) == 1 ? leaving.CancelAsync() : Task.CompletedTask)));
@@ -385,7 +384,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         using var leaving = new CancellationTokenSource();
         using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new AfterEachSave(_ => leaving.CancelAsync())));
@@ -407,7 +406,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         var contexts = new CountedContexts(rewind.DbFactory);
         using var drives = new HeldDrives(rewind.Drives);
@@ -434,7 +433,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         var held = new TaskCompletionSource();
         using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new BeforeEachSave(_ => held.Task)));
         var first = closeOut.RunAsync(ct);
@@ -457,7 +456,7 @@ public sealed class CloseOutRegisterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        await Days(rewind).OpenOrCurrentAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         var log = new ListLoggerProvider();
         using var loggers = LoggerFactory.Create(logging => logging.SetMinimumLevel(LogLevel.Information).AddProvider(log));
@@ -508,17 +507,12 @@ public sealed class CloseOutRegisterTests
         var options = Options.Create(rewind.Paths);
         var backups = new Backups(options, rewind.Time, log.Backups);
         return new(
-            new BusinessDays(db, rewind.Time, log.Night),
+            rewind.Days(db, log.Night),
             backups,
             new PhoneCatalog(db, options, rewind.Time, log.Catalog),
             new BackupDrive(backups, drives ?? rewind.Drives, options, log.Copy),
             logger ?? log.CloseOut);
     }
-
-    private static BusinessDays Days(TempRewind rewind) => new(rewind.DbFactory, rewind.Time, NullLogger<BusinessDays>.Instance);
-
-    private static ReturnDesk Desk(TempRewind rewind) =>
-        new(rewind.DbFactory, new MemberRoster(rewind.DbFactory, NullLogger<MemberRoster>.Instance), rewind.Time, NullLogger<ReturnDesk>.Instance);
 
     private static DateTime Now(TempRewind rewind) => rewind.Time.GetUtcNow().UtcDateTime;
 
