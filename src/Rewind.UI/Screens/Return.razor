@@ -223,13 +223,8 @@
         $"{MovieTitle.WithYear(rental.Title, rental.Year)} is in the watch log. "
         + string.Join(" ", watchers.Select(watcher => $"{rental.People.Single(person => person.Id == watcher.MemberId).Name}: {Said(watcher.Stars)}."));
 
-    // The form's words for stars, written a second time (GEN-8), which ReturnTests keeps the same as the form's.
-    private static string Said(int? stars) => stars switch
-    {
-        null => "watched",
-        1 => "1 star",
-        _ => $"{stars} stars",
-    };
+    // The stars in the form's words, and someone who gave none still watched it.
+    private static string Said(int? stars) => stars is { } given ? Stars.InWords(given) : "watched";
 
     private static Dialog Warning(string message) => new(Store.Name, message, DialogIcon.Warning);
 }

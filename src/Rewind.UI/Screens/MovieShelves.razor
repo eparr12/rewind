@@ -58,8 +58,8 @@
     public int? Year { get; set; }
 
     /// <summary>
-    /// Every shelf the movie can go on, from <see cref="IDisplayShelves.ListMovieShelvesAsync"/>, each with a checkbox
-    /// in the order given. The screen shows a new form for each movie, so the form ticks the shelves the movie sits on
+    /// Every shelf the movie can go on, from <see cref="ICatalogSearch.OpenMovieAsync"/>, each with a checkbox in the
+    /// order given. The screen shows a new form for each movie, so the form ticks the shelves the movie sits on
     /// once, as it opens, and a redraw keeps what the clerk ticked. Given none, it says where shelves come from, with
     /// OK alone.
     /// </summary>

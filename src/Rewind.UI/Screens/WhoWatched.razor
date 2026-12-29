@@ -89,17 +89,15 @@
         }
     }
 
+    // From 1 star to 5 stars. Each starts with a character of its own, which is the key that picks it, so typing 5
+    // picks 5 stars, as in a Windows 98 list.
     private static IEnumerable<Choice> StarChoices()
     {
         for (var stars = Viewing.MinStars; stars <= Viewing.MaxStars; stars++)
         {
-            yield return new(stars.ToString(CultureInfo.InvariantCulture), StarsText(stars));
+            yield return new(stars.ToString(CultureInfo.InvariantCulture), Stars.InWords(stars));
         }
     }
-
-    // Words, not star characters, which the pixel font may not have. Each choice then starts with a character of
-    // its own, which is the key that picks it, so typing 5 picks 5 stars, as in a Windows 98 list.
-    private static string StarsText(int stars) => stars == 1 ? "1 star" : $"{stars} stars";
 
     private static string ListId(MemberRow person) => $"who-watched-{person.Id}";
 

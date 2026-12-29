@@ -1,0 +1,83 @@
+@using System.Globalization
+
+@* A movie's watch log (Build Plan 4.4): Ask the Clerk opens it beside the movie's shelves, in a 98.css group box. The
+   line at the top is the family's average, over the stars people gave, or says why there's none. Under it, each
+   viewing has a row, with its night, who watched and their stars, in the order Core gives them, newest night first.
+   The list is only for reading, so no row is picked or highlighted, and Enter in it does nothing. Tab stops at it, and
+   the arrow keys then scroll it: its table isn't one of 98.css's interactive ones, so keyboard.js leaves them to the
+   browser. Esc stops here, as the Shelves form's does, and the screen closes the two together. That only stops Blazor's
+   handlers, so keyboard.js still hears F1 to F5. The box asks Core nothing: the screen reads the watch log with the
+   shelves. *@
+<fieldset class="movie-watch-log" @onkeydown="OnKeyDownAsync" @onkeydown:stopPropagation="true">
+    <legend>Watch log</legend>
+    <p>@Average</p>
+    @if (History.Viewings.Count > 0)
+    {
+        <div class="sunken-panel movie-watch-log-list" tabindex="0">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Night</th>
+                        <th>Who</th>
+                        <th>Stars</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var viewing in History.Viewings)
+                    {
+                        <tr>
+                            <td>@viewing.Night.ToString(NightFormat, CultureInfo.InvariantCulture)</td>
+                            <td>@viewing.Member</td>
+                            <td>@Said(viewing.Stars)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</fieldset>
+
+@code {
+    // Such as "October 23, 2026", with the year, since a watch log goes back for years.
+    private const string NightFormat = "MMMM d, yyyy";
+
+    // Always one decimal place, so an average never reads as one person's stars. A half goes up, as people round, so
+    // 4.25 is 4.3, where F1 would make it 4.2.
+    private const string AverageFormat = "0.0";
+
+    /// <summary>
+    /// The movie's watch log, from <see cref="ICatalogSearch.OpenMovieAsync"/>, with a row for each viewing in the order
+    /// given. With no viewings, the box says so and has no list.
+    /// </summary>
+    [Parameter, EditorRequired]
+    public MovieHistory History { get; set; } = new([]);
+
+    /// <summary>Called when the clerk presses Esc in the box, so the screen can close it.</summary>
+    [Parameter]
+    public EventCallback OnEscape { get; set; }
+
+    // DATA-3: with no stars to average, the line says so, and never shows a 0.
+    private string Average => History switch
+    {
+        { Viewings.Count: 0 } => "Nobody is in its watch log yet.",
+        { AverageStars: { } average } =>
+            $"The family gives it {average.ToString(AverageFormat, CultureInfo.InvariantCulture)} stars, from {Ratings(History.TimesRated)}.",
+        _ => "Nobody has given it stars yet.",
+    };
+
+    // UI-3: Esc is the screen's to answer, from the list.
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await OnEscape.InvokeAsync();
+        }
+    }
+
+    // Someone who gave no stars is in the list all the same: a blank would look like a mistake, and "No stars" like a
+    // bad score.
+    private static string Said(int? stars) => stars is { } given ? Stars.InWords(given) : "Didn't say";
+
+    // Such as "1 rating" or "2 ratings".
+    private static string Ratings(int count) => count == 1 ? "1 rating" : $"{count} ratings";
+}

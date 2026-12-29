@@ -537,12 +537,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* F3 Ask the Clerk (Build Plans 4.1 to 4.3): the search, a line saying what it found or what to do, then
+/* F3 Ask the Clerk (Build Plans 4.1 to 4.4): the search, a line saying what it found or what to do, then
    the list, which takes the room left under them, so a bigger screen shows more rows. A movie's shelves
-   open in the list's place, and the Can't Decide box is there while there's no list, which is room enough
-   for either at zoom 2. The list scrolls inside its panel, and the screen never does (UI-8). Only Ask the
-   Clerk's window body is as tall as the shell's panel: every other screen's is as tall as what it holds,
-   so the panel scrolls to its last line. */
+   and its watch log open in the list's place, and the Can't Decide box is there while there's no list,
+   which is room enough for either at zoom 2. The list scrolls inside its panel, and the screen never does
+   (UI-8). Only Ask the Clerk's window body is as tall as the shell's panel: every other screen's is as
+   tall as what it holds, so the panel scrolls to its last line. */
 .shell-panel:has(> .window-body > .ask-the-clerk) > .window-body {
   height: calc(100% - 16px); /* 98.css's 8px margins */
 }
@@ -662,6 +662,44 @@ body {
 .movie-shelves-list input[type="checkbox"] {
   position: static;
   align-self: stretch;
+}
+
+/* A movie's shelves and its watch log, side by side (Build Plan 4.4). Each box hugs what it holds, up to
+   half the width, so a long title or name wraps in its own box and neither box goes past the screen's
+   edge (UI-8). */
+.ask-the-clerk-movie {
+  display: grid;
+  grid-template-columns: repeat(2, fit-content(calc(50% - 6px)));
+  align-items: start;
+  column-gap: 12px;
+}
+
+/* The watch log: the family's average, then a list that grows as tall as the shelves' and then scrolls
+   under its headings. */
+.movie-watch-log p {
+  margin: 0;
+}
+
+.movie-watch-log-list {
+  max-height: 200px;
+  margin-top: 8px;
+}
+
+.movie-watch-log-list table {
+  width: 100%;
+}
+
+/* UI-2: with no row to take the focus, the list itself gets Windows 98's dotted outline, not the browser's
+   modern ring. It goes round the outside, since 98.css positions the table, which would cover it inside. */
+.movie-watch-log-list:focus {
+  outline: 1px dotted #000;
+  outline-offset: 1px;
+}
+
+/* 98.css keeps a list's text on one line. A long name wraps instead, even one with no space in it (UI-8). */
+.movie-watch-log-list td:nth-child(2) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* F1 Checkout: what to do, the member, the bill and its total, then the snacks and the cash, or the

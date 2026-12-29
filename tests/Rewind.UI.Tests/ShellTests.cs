@@ -914,12 +914,12 @@ public sealed class ShellTests : BunitContext
         Assert.Same(checkout, cut.FindComponent<Checkout>().Instance);
     }
 
-    // UI-6: a read of a movie's shelves that fails while F3 is open goes to the screen's ErrorBoundary: the error
-    // dialog, then Checkout.
+    // UI-6: a read of a movie's shelves and watch log that fails while F3 is open goes to the screen's ErrorBoundary: the
+    // error dialog, then Checkout.
     [Fact]
-    public async Task KeyDownEnter_AskTheClerksReadOfAMoviesShelvesFails_ShowsErrorDialogThenCheckout()
+    public async Task KeyDownEnter_AskTheClerksReadOfAMovieFails_ShowsErrorDialogThenCheckout()
     {
-        _shelves.ListingMovieShelves = Task.FromException<IReadOnlyList<MovieShelfRow>>(new InvalidOperationException("The read failed."));
+        _catalog.Opening = Task.FromException<OpenedMovie>(new InvalidOperationException("The read failed."));
         var cut = await RenderAskTheClerkWithAMovieAsync();
 
         var pick = PressEnterOnTheMovie(cut);
@@ -932,13 +932,13 @@ public sealed class ShellTests : BunitContext
         Assert.True(cut.HasComponent<Checkout>());
     }
 
-    // UI-11, OBS-5: #83's route, for the read of a movie's shelves. One that fails after the clerk went to Checkout
-    // goes to ErrorHub, which logs it once and shows the error dialog, and Checkout stays open.
+    // UI-11, OBS-5: #83's route, for the read of a movie's shelves and watch log. One that fails after the clerk went to
+    // Checkout goes to ErrorHub, which logs it once and shows the error dialog, and Checkout stays open.
     [Fact]
-    public async Task OnFunctionKey_F1WhileAskTheClerkReadsAMoviesShelves_ReportsALateFailureToErrorHub()
+    public async Task OnFunctionKey_F1WhileAskTheClerkReadsAMovie_ReportsALateFailureToErrorHub()
     {
-        var reading = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
-        _shelves.ListingMovieShelves = reading.Task;
+        var reading = new TaskCompletionSource<OpenedMovie>();
+        _catalog.Opening = reading.Task;
         var cut = await RenderAskTheClerkWithAMovieAsync();
         var pick = PressEnterOnTheMovie(cut);
         await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F1"));
@@ -959,7 +959,8 @@ public sealed class ShellTests : BunitContext
     [Fact]
     public async Task ClickSave_AskTheClerksSaveOfAMoviesShelvesFails_ShowsErrorDialogThenCheckout()
     {
-        _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>([new(2, "Dad's Staff Picks", Season: null, HasTheMovie: false)]);
+        _catalog.Opening = Task.FromResult(new OpenedMovie(
+            [new(2, "Dad's Staff Picks", Season: null, HasTheMovie: false)], new MovieHistory([])));
         _shelves.SettingMovieShelves = Task.FromException<IReadOnlyList<MovieShelfRow>>(new InvalidOperationException("The save failed."));
         var cut = await RenderAskTheClerkWithAMovieAsync();
         await PressEnterOnTheMovie(cut);
@@ -980,7 +981,8 @@ public sealed class ShellTests : BunitContext
     public async Task OnFunctionKey_F1WhileAskTheClerkSavesAMoviesShelves_ReportsALateFailureToErrorHub()
     {
         var saving = new TaskCompletionSource<IReadOnlyList<MovieShelfRow>>();
-        _shelves.ListingMovieShelves = Task.FromResult<IReadOnlyList<MovieShelfRow>>([new(2, "Dad's Staff Picks", Season: null, HasTheMovie: false)]);
+        _catalog.Opening = Task.FromResult(new OpenedMovie(
+            [new(2, "Dad's Staff Picks", Season: null, HasTheMovie: false)], new MovieHistory([])));
         _shelves.SettingMovieShelves = saving.Task;
         var cut = await RenderAskTheClerkWithAMovieAsync();
         await PressEnterOnTheMovie(cut);
