@@ -1,8 +1,8 @@
 namespace Rewind.Core.Metadata;
 
 /// <summary>
-/// Whether TMDB answered, and if not, why, so the screen can tell the clerk. A failed lookup is an
-/// outcome, never an exception (NET-12).
+/// Whether TMDB answered, and if not, why, so the Intake screen can tell the clerk and a refresh knows
+/// whether to go on. A failed lookup is an outcome, never an exception (NET-12).
 /// </summary>
 public enum TmdbStatus
 {

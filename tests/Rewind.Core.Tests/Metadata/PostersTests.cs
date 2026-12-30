@@ -59,6 +59,19 @@ public sealed class PostersTests
         Assert.Empty(Directory.GetFiles(rewind.Paths.Posters));
     }
 
+    // The TMDB refresh asks this of each size, since a movie can lack just one (ADR-0018).
+    [Theory]
+    [InlineData(PosterSize.Register, PosterSize.Thumb)]
+    [InlineData(PosterSize.Thumb, PosterSize.Register)]
+    public async Task Has_SavedAtOneSize_IsThereAtThatSizeAlone(PosterSize saved, PosterSize other)
+    {
+        await using var rewind = new TempRewind();
+        var posters = PostersIn(rewind);
+        await posters.SaveAsync(948, saved, Poster, TestContext.Current.CancellationToken);
+
+        Assert.Equal((true, false, false), (posters.Has(948, saved), posters.Has(948, other), posters.Has(949, saved)));
+    }
+
     // Such as after a restore, before the posters are downloaded again.
     [Fact]
     public async Task ReadAsync_NoPosterSaved_ReturnsNull()

@@ -300,6 +300,24 @@ public sealed class RewindCoreServicesTests
         Assert.Same(Random.Shared, provider.GetRequiredService<Random>());
     }
 
+    // It holds a TmdbClient, which is made to be used for a while and let go, so that its connection can be renewed.
+    // Whatever runs the refresh therefore asks for a new one each time.
+    [Fact]
+    public async Task AddRewindIntake_AnyHost_ProvidesANewTmdbRefreshEachTime()
+    {
+        // A full path on Linux too, as for the label sheets above.
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath() })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRewindCore(configuration);
+        services.AddRewindIntake(configuration);
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.NotSame(provider.GetRequiredService<TmdbRefresh>(), provider.GetRequiredService<TmdbRefresh>());
+    }
+
     // UPCitemdb's limits count every lookup the register makes, whichever screen asks.
     [Fact]
     public async Task AddRewindIntake_EveryScreen_SharesOnePacer()

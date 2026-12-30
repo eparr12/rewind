@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -80,6 +81,26 @@ public sealed class MovieIntakeTests : IDisposable
         Assert.Equal(RegisterPoster, halloween.PostersBySize[PosterSize.Register]);
         Assert.Equal(ThumbPoster, halloween.PostersBySize[PosterSize.Thumb]);
         Assert.Equal(RegisterPoster, halloween.Poster); // the one the screen shows
+    }
+
+    // GEN-7: the log names the size that wouldn't download, and the movie still gets the other.
+    [Theory]
+    [InlineData("w342", PosterSize.Register, PosterSize.Thumb)]
+    [InlineData("w154", PosterSize.Thumb, PosterSize.Register)]
+    public async Task PickAsync_OnePosterSizeWontDownload_HoldsTheOtherAndWarns(string width, PosterSize missing, PosterSize held)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        _tmdb.AnswerStatus(FakeTmdb.PosterFor(width, TmdbJson.HalloweenPoster), HttpStatusCode.NotFound);
+        var log = new ListLogger<MovieIntake>();
+
+        var pick = await Intake(rewind, logger: log).PickAsync(TmdbJson.HalloweenId, ct);
+
+        Assert.Equal([held], Assert.IsType<CaseMovieEntry.Fetched>(pick.Entry).PostersBySize.Keys);
+        Assert.Equal(
+            [(LogLevel.Warning, $"Couldn't download the {missing} poster for TMDB movie 948; the movie goes without it for now", (Exception?)null)],
+            log.Entries);
     }
 
     // ADR-0005: a wrong pick costs nothing, since nothing is saved until the label scan.
@@ -633,6 +654,29 @@ public sealed class MovieIntakeTests : IDisposable
         Assert.Contains(horrorId, await fresh.MovieGenres.Select(mg => mg.GenreId).ToListAsync(ct));
     }
 
+    // Only a refresh renames a genre (ADR-0018). Intake holds TMDB's answer from the pick to the label scan, so a refresh
+    // in between may have had a newer name.
+    [Fact]
+    public async Task ShelveAsync_GenreWithAnotherNameAtTmdb_LinksItByTheNameWeHave()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await using (var db = rewind.OpenDb())
+        {
+            db.Genres.Add(new Genre { TmdbId = TmdbJson.ThrillerId, Name = "Suspense" });
+            await db.SaveChangesAsync(ct);
+        }
+
+        var intake = Intake(rewind);
+        var halloween = await PickedAsync(intake, TmdbJson.HalloweenId);
+
+        await intake.ShelveAsync(Label, FactoryUpc, [halloween], ct);
+
+        await using var fresh = rewind.OpenDb();
+        Assert.Equal(["Horror", "Suspense"], await fresh.Movies.SelectMany(m => m.Genres).Select(g => g.Name).Order().ToListAsync(ct));
+    }
+
     // The screen doesn't list a movie twice, and this is the guard behind it: Movies.TmdbId and the
     // case's links each take a movie once.
     [Fact]
@@ -758,8 +802,8 @@ public sealed class MovieIntakeTests : IDisposable
     }
 
     // GEN-7: a poster that wouldn't download at the pick doesn't keep the case off the shelf. Its
-    // movie is saved without the file, and PosterFile still names it, so the TMDB refresh (Build
-    // Plan 4.5) can download it, as after a restore.
+    // movie is saved without the file, and PosterFile still names it, so the TMDB refresh finds it
+    // missing and downloads it, as it does after a restore (ADR-0018).
     [Fact]
     public async Task ShelveAsync_PosterWontDownload_ShelvesTheMovieWithoutIt()
     {

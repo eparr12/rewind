@@ -20,9 +20,6 @@ public sealed partial class MovieIntake(
     TimeProvider time,
     ILogger<MovieIntake> logger) : IMovieIntake
 {
-    // The sizes a movie's poster is saved at: the register's screens and the phone catalog's.
-    private static readonly PosterSize[] SavedSizes = [PosterSize.Register, PosterSize.Thumb];
-
     /// <inheritdoc />
     public async Task<TmdbSearch> SearchAsync(string title, CancellationToken cancellationToken)
     {
@@ -217,11 +214,14 @@ public sealed partial class MovieIntake(
         var owned = await db.Movies
             .Where(m => ownedIds.Contains(m.Id))
             .ToDictionaryAsync(m => m.Id, cancellationToken);
-        var genres = await KnownGenresAsync(db, movies.OfType<CaseMovieEntry.Fetched>().Select(f => f.Details), cancellationToken);
+        var genres = await MovieFromTmdb.KnownGenresAsync(
+            db,
+            movies.OfType<CaseMovieEntry.Fetched>().Select(f => f.Details),
+            cancellationToken);
         return [.. movies.Select(movie => movie switch
         {
             CaseMovieEntry.Owned o => owned[o.MovieId],
-            CaseMovieEntry.Fetched f => ToMovie(f.Details, f.FetchedAt, genres),
+            CaseMovieEntry.Fetched f => ToMovie(db, f, genres),
             CaseMovieEntry.ByHand h => ByHandMovie(h),
             _ => throw new ArgumentException($"Rewind can't shelve a {movie.GetType().Name}.", nameof(movies)),
         })];
@@ -271,32 +271,24 @@ public sealed partial class MovieIntake(
     // is left out, so the movie goes without that file for now (GEN-7).
     private async Task<IReadOnlyDictionary<PosterSize, byte[]>> DownloadPostersAsync(TmdbMovie movie, CancellationToken cancellationToken)
     {
-        var held = new Dictionary<PosterSize, byte[]>();
         if (movie.PosterPath is not { } path)
         {
-            return held;
+            return new Dictionary<PosterSize, byte[]>();
         }
 
-        var downloads = await Task.WhenAll(SavedSizes.Select(async size =>
-            (Size: size, Jpeg: await tmdb.GetPosterAsync(path, size, cancellationToken))));
-        foreach (var (size, jpeg) in downloads)
+        var held = await MovieFromTmdb.DownloadPosterAsync(tmdb, path, cancellationToken);
+        foreach (var size in MovieFromTmdb.PosterSizes.Except(held.Keys))
         {
-            if (jpeg is null)
-            {
-                LogPosterMissing(logger, size, movie.TmdbId);
-                continue;
-            }
-
-            held.Add(size, jpeg);
+            LogPosterMissing(logger, size, movie.TmdbId);
         }
 
         return held;
     }
 
     // A poster that can't be saved leaves the movie without its file for now (GEN-7). PosterFile
-    // still names it, so the TMDB refresh (Build Plan 4.5) can download it, as it will every poster
-    // that's missing after a restore. A save fails when the data folder's permissions are wrong, or
-    // when antivirus is still reading the new file as it's renamed.
+    // still names it, so the TMDB refresh finds it missing and downloads it, as it does every poster
+    // that's missing after a restore (ADR-0018). A save fails when the data folder's permissions are
+    // wrong, or when antivirus is still reading the new file as it's renamed.
     private async Task SavePostersAsync(int tmdbId, IReadOnlyDictionary<PosterSize, byte[]> held, CancellationToken cancellationToken)
     {
         foreach (var (size, jpeg) in held)
@@ -312,50 +304,12 @@ public sealed partial class MovieIntake(
         }
     }
 
-    // Genres are shared, and Genres.TmdbId is unique, so a genre the database has already is
-    // linked rather than added again. ToMovie adds each new one here as it makes it, so new movies
-    // saved together that share a new genre share one row.
-    private static async Task<Dictionary<int, Genre>> KnownGenresAsync(
-        RewindDb db,
-        IEnumerable<TmdbMovie> movies,
-        CancellationToken cancellationToken)
+    // A movie from TMDB, filled in as the TMDB refresh fills one in, so it comes out the same
+    // whichever of them saves it (ADR-0018).
+    private static Movie ToMovie(RewindDb db, CaseMovieEntry.Fetched fetched, Dictionary<int, Genre> genres)
     {
-        var genreIds = movies.SelectMany(movie => movie.Genres).Select(genre => genre.TmdbId).Distinct().ToList();
-        return await db.Genres
-            .Where(g => genreIds.Contains(g.TmdbId))
-            .ToDictionaryAsync(g => g.TmdbId, cancellationToken);
-    }
-
-    private static Movie ToMovie(TmdbMovie found, DateTime fetchedAt, Dictionary<int, Genre> genres)
-    {
-        var movie = new Movie
-        {
-            TmdbId = found.TmdbId,
-            Title = found.Title,
-            Year = found.Year,
-            RuntimeMinutes = found.RuntimeMinutes,
-            Rating = found.Rating,
-            Director = found.Director,
-            Overview = found.Overview,
-            PosterFile = found.PosterPath is null ? null : Posters.FileNameFor(found.TmdbId),
-            TmdbFetchedAt = fetchedAt,
-        };
-        for (var place = 0; place < found.Cast.Count; place++)
-        {
-            movie.Cast.Add(new CastMember { Name = found.Cast[place], BillingOrder = place });
-        }
-
-        foreach (var genre in found.Genres)
-        {
-            if (!genres.TryGetValue(genre.TmdbId, out var known))
-            {
-                known = new Genre { TmdbId = genre.TmdbId, Name = genre.Name };
-                genres.Add(genre.TmdbId, known);
-            }
-
-            movie.Genres.Add(known);
-        }
-
+        var movie = new Movie { TmdbId = fetched.Details.TmdbId, Title = fetched.Details.Title };
+        MovieFromTmdb.FillIn(db, movie, fetched.Details, fetched.FetchedAt, genres);
         return movie;
     }
 

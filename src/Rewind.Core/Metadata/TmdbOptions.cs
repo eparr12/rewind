@@ -13,7 +13,8 @@ public sealed class TmdbOptions
     /// <summary>
     /// TMDB's API Read Access Token, from the API page of TMDB's account settings: the long one,
     /// not the 32-character API Key. Empty until the Store Manager sets it up. Rewind still starts
-    /// without it, since only intake needs TMDB (GEN-7), and intake then says it can't reach TMDB.
+    /// without it, since only intake and the TMDB refresh need TMDB (GEN-7): intake then says it
+    /// can't reach TMDB, and a refresh stops at once.
     /// </summary>
     public string AccessToken { get; set; } = "";
 

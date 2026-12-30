@@ -12,17 +12,18 @@ using Rewind.Core.Catalog;
 namespace Rewind.Core.Metadata;
 
 /// <summary>
-/// Searches TMDB for movies and fetches the one the clerk picks, with its poster (Build Plan 2.3).
-/// The API Read Access Token goes as a Bearer header to TMDB's API only, never to its image server
-/// (SEC-1). Every answer is untrusted (SEC-5): only JSON is read, text is trimmed and capped, a
-/// poster path must look like one, and anything unknown comes back null, never 0, blank or "NR"
-/// (DATA-3). When TMDB can't answer, such as when the register is offline, the status says so
-/// instead of an exception (NET-12). A call cancelled while it waits throws the cancellation, and
-/// so does one whose failure is read only after the cancel: neither is TMDB failing to answer.
+/// Searches TMDB for movies, and fetches a movie's details and its poster, for intake (Build Plan
+/// 2.3) and for the refresh (4.5). The API Read Access Token goes as a Bearer header to TMDB's API
+/// only, never to its image server (SEC-1). Every answer is untrusted (SEC-5): only JSON is read,
+/// text is trimmed and capped, a poster path must look like one, and anything unknown comes back
+/// null, never 0, blank or "NR" (DATA-3). When TMDB can't answer, such as when the register is
+/// offline, the status says so instead of an exception (NET-12). A call cancelled while it waits
+/// throws the cancellation, and so does one whose failure is read only after the cancel: neither is
+/// TMDB failing to answer.
 /// </summary>
 public sealed partial class TmdbClient
 {
-    /// <summary>How long Rewind waits for any one answer from TMDB before asking the clerk to try later.</summary>
+    /// <summary>How long Rewind waits for any one answer from TMDB.</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -122,14 +123,14 @@ public sealed partial class TmdbClient
             return new TmdbDetails(status, null);
         }
 
-        // Movies.Title can't be blank, so a movie without one can't be added.
+        // Movies.Title can't be blank, so an answer without one is no use.
         if (WebAnswers.Clean(reply.Title, MaxNameLength) is not { } title)
         {
             LogUntitled(_logger, tmdbId);
             return new TmdbDetails(TmdbStatus.NotFound, null);
         }
 
-        // Under the ID of the match the clerk picked. The answer's own id isn't read.
+        // Under the ID that was asked for. The answer's own id isn't read.
         return new TmdbDetails(TmdbStatus.Ok, new TmdbMovie(
             tmdbId,
             title,
@@ -221,7 +222,7 @@ public sealed partial class TmdbClient
             cancellationToken.ThrowIfCancellationRequested();
 
             // Offline, no answer within RequestTimeout, an answer over MaxAnswerBytes, or JSON that
-            // isn't TMDB's. The clerk is asked to try again later.
+            // isn't TMDB's.
             LogNoAnswer(_logger, e);
             return (TmdbStatus.TryLater, null);
         }
@@ -330,7 +331,7 @@ public sealed partial class TmdbClient
     [LoggerMessage(Level = LogLevel.Debug, Message = "Searched TMDB for {Title}: {Count} matches")]
     private static partial void LogSearched(ILogger logger, string title, int count);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB movie {TmdbId} has no title, so it can't be added")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB's answer for movie {TmdbId} has no title, so it's left unused")]
     private static partial void LogUntitled(ILogger logger, int tmdbId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "TMDB isn't set up: Tmdb:AccessToken is empty. The README says where to put the token")]
@@ -339,13 +340,13 @@ public sealed partial class TmdbClient
     [LoggerMessage(Level = LogLevel.Error, Message = "TMDB refused Rewind's token. Check that Tmdb:AccessToken is TMDB's API Read Access Token, the long one, not the API Key")]
     private static partial void LogTokenRefused(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB answered {StatusCode}; the clerk is asked to try again later")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB answered {StatusCode}")]
     private static partial void LogRefused(ILogger logger, int statusCode);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB's answer was {MediaType}, not JSON in UTF-8, so it's left unread; the clerk is asked to try again later")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB's answer was {MediaType}, not JSON in UTF-8, so it's left unread")]
     private static partial void LogNotJson(ILogger logger, string? mediaType);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB didn't answer, or its answer was too big or wasn't TMDB's JSON; the clerk is asked to try again later")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "TMDB didn't answer, or its answer was too big or wasn't TMDB's JSON")]
     private static partial void LogNoAnswer(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Couldn't download the poster {PosterPath}")]
