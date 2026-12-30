@@ -308,20 +308,19 @@ public sealed class SftpNasTests : IDisposable
         await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "nowhere/tonight.db", ct));
     }
 
-    // ADR-0013: the old file is still there, whole, and what went up of the new one isn't. A write to /dev/full fails as one
-    // to a disk with no room left does. The longer file is refused a piece in, and the shorter one only as it's closed.
+    // ADR-0013: the old file is still there, whole, and what went up of the new one isn't. The longer file is refused as it's
+    // written, and the shorter one only as it's closed, since that's when a file's last piece goes.
     [Theory]
     [InlineData(100_000)]
-    [InlineData(100)]
+    [InlineData(5_000)]
     public async Task PutAsync_NasIsFull_ThrowsAndLeavesTheOldFileAlone(int length)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var nas = await TestNas.StartAsync(_paths, ct);
+        await using var nas = await TestNas.StartAsync(_paths, ct, full: true);
         await using var connection = await ConnectAsync(nas.Settings, ct);
         var file = await WriteFileAsync(length, ct);
         var onNas = Path.Combine(nas.Files, "backups", "tonight.db");
         await File.WriteAllTextAsync(onNas, "the old one", ct);
-        File.CreateSymbolicLink(onNas + ".partial", "/dev/full");
 
         await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "backups/tonight.db", ct));
 

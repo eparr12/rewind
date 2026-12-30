@@ -16,6 +16,9 @@ internal sealed class TestNas : IAsyncDisposable
     private const string Sshd = "/usr/sbin/sshd";
     private const int PortsToTry = 5;
 
+    // From here on no file can grow past 4 KB, and a write that would take one there is refused, as on a full disk.
+    private const string WithNoRoom = "trap '' XFSZ; ulimit -f 8; exec sh \"$@\"";
+
     // Far longer than a server on this PC takes to log a line.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
@@ -36,9 +39,10 @@ internal sealed class TestNas : IAsyncDisposable
 
     /// <summary>
     /// Starts one that lets the register's key in. The key is made for it, where Rewind looks for it. The host key is an
-    /// Ed25519 one, as our NAS's is, unless the test asks for a server with an RSA key alone.
+    /// Ed25519 one, as our NAS's is, unless the test asks for a server with an RSA key alone. A full one has room for the
+    /// first 4 KB of a file and no more.
     /// </summary>
-    public static async Task<TestNas> StartAsync(RewindPaths paths, CancellationToken cancellationToken, bool rsaOnly = false)
+    public static async Task<TestNas> StartAsync(RewindPaths paths, CancellationToken cancellationToken, bool rsaOnly = false, bool full = false)
     {
         SkipWithoutAServer();
         var folder = Path.Combine(paths.Root, "nas");
@@ -50,7 +54,7 @@ internal sealed class TestNas : IAsyncDisposable
 
         for (var tries = 1; ; tries++)
         {
-            var nas = await RunScriptAsync(folder, Path.Combine(paths.Keys, SftpNas.KeyFileName + ".pub"), cancellationToken);
+            var nas = await RunScriptAsync(folder, Path.Combine(paths.Keys, SftpNas.KeyFileName + ".pub"), full, cancellationToken);
             var log = await nas.LogUpToAsync("Server listening on", cancellationToken);
             if (!nas._sshd.HasExited)
             {
@@ -120,9 +124,10 @@ internal sealed class TestNas : IAsyncDisposable
         Assert.Equal(0, keygen.ExitCode);
     }
 
-    private static async Task<TestNas> RunScriptAsync(string folder, string publicKey, CancellationToken cancellationToken)
+    private static async Task<TestNas> RunScriptAsync(string folder, string publicKey, bool full, CancellationToken cancellationToken)
     {
-        var sshd = Process.Start(new ProcessStartInfo("sh", [Script(), folder, $"{FreePort()}", publicKey])
+        string[] script = [Script(), folder, $"{FreePort()}", publicKey];
+        var sshd = Process.Start(new ProcessStartInfo("sh", full ? ["-c", WithNoRoom, "sh", .. script] : script)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
