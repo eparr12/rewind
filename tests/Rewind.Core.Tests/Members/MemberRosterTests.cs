@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Rewind.Core.Data;
 using Rewind.Core.Members;
 
 namespace Rewind.Core.Tests.Members;
@@ -17,7 +16,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var change = await Roster(rewind).AddAsync("Grandma", Card, ct);
+        var change = await rewind.Roster().AddAsync("Grandma", Card, ct);
 
         var saved = Assert.Single(await SavedMembersAsync(rewind, ct));
         Assert.Equal(new MemberChange(MemberChangeStatus.Saved, saved), change);
@@ -32,7 +31,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var change = await Roster(rewind).AddAsync("Grandma", Card, ct);
+        var change = await rewind.Roster().AddAsync("Grandma", Card, ct);
 
         Assert.NotNull(change.Member);
         Assert.Equal<int?>([change.Member.Id], await SavedShelvesAsync(rewind, ct));
@@ -47,7 +46,7 @@ public sealed class MemberRosterTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var roster = Roster(rewind);
+        var roster = rewind.Roster();
         var grandma = await roster.AddAsync("Grandma", Card, ct);
 
         var grandpa = await roster.AddAsync("Grandpa", "MEM-002", ct);
@@ -64,7 +63,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        await Roster(rewind).AddAsync("  Grandma  ", Card, ct);
+        await rewind.Roster().AddAsync("  Grandma  ", Card, ct);
 
         Assert.Equal("Grandma", Assert.Single(await SavedMembersAsync(rewind, ct)).Name);
     }
@@ -76,7 +75,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        await Roster(rewind).AddAsync(new string('A', Member.MaxNameLength + 5), Card, ct);
+        await rewind.Roster().AddAsync(new string('A', Member.MaxNameLength + 5), Card, ct);
 
         Assert.Equal(new string('A', Member.MaxNameLength), Assert.Single(await SavedMembersAsync(rewind, ct)).Name);
     }
@@ -90,7 +89,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var change = await Roster(rewind).AddAsync(name, Card, ct);
+        var change = await rewind.Roster().AddAsync(name, Card, ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.NoName, null), change);
         Assert.Empty(await SavedMembersAsync(rewind, ct));
@@ -104,7 +103,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        await Roster(rewind).AddAsync("Grandma", "mem-001", ct);
+        await rewind.Roster().AddAsync("Grandma", "mem-001", ct);
 
         Assert.Equal(Card, Assert.Single(await SavedMembersAsync(rewind, ct)).CardBarcode);
     }
@@ -120,7 +119,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var change = await Roster(rewind).AddAsync("Grandma", barcode, ct);
+        var change = await rewind.Roster().AddAsync("Grandma", barcode, ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.NotAMemberCard, null), change);
         Assert.Empty(await SavedMembersAsync(rewind, ct));
@@ -134,7 +133,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var mom = await AddMemberAsync(rewind, "Mom", Card, ct);
 
-        var change = await Roster(rewind).AddAsync("Grandma", Card, ct);
+        var change = await rewind.Roster().AddAsync("Grandma", Card, ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.CardInUse, mom), change);
         Assert.Equal([mom], await SavedMembersAsync(rewind, ct));
@@ -149,7 +148,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, "Mom", Card, ct);
 
-        await Roster(rewind).AddAsync("Grandma", Card, ct);
+        await rewind.Roster().AddAsync("Grandma", Card, ct);
 
         Assert.Empty(await SavedShelvesAsync(rewind, ct));
     }
@@ -163,7 +162,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var mom = await AddMemberAsync(rewind, "Mom", Card, ct, isActive: false);
 
-        var change = await Roster(rewind).AddAsync("Grandma", Card, ct);
+        var change = await rewind.Roster().AddAsync("Grandma", Card, ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.CardInUse, mom), change);
     }
@@ -182,7 +181,7 @@ public sealed class MemberRosterTests
 
         var momFirst = rewind.ContextsWith(new BeforeEachSave(token => AddMemberAsync(rewind, "Mom", Card, token)));
 
-        var change = await Roster(rewind, momFirst).AddAsync("Grandma", Card, ct);
+        var change = await rewind.Roster(momFirst).AddAsync("Grandma", Card, ct);
 
         var mom = Assert.Single(await SavedMembersAsync(rewind, ct));
         Assert.Equal(new MemberChange(MemberChangeStatus.CardInUse, mom), change);
@@ -199,7 +198,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var momFirst = rewind.ContextsWith(new BeforeEachSave(token => AddMemberAsync(rewind, "Mom", Card, token)));
 
-        var change = await Roster(rewind, momFirst).AddAsync("Grandma", Card, ct);
+        var change = await rewind.Roster(momFirst).AddAsync("Grandma", Card, ct);
 
         Assert.Equal(MemberChangeStatus.CardInUse, change.Status); // so the race was run, and lost
         Assert.Empty(await SavedShelvesAsync(rewind, ct));
@@ -216,7 +215,7 @@ public sealed class MemberRosterTests
         using var leaving = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var leaveOnceSaved = rewind.ContextsWith(new AfterEachSave(_ => leaving.CancelAsync()));
 
-        var change = await Roster(rewind, leaveOnceSaved).AddAsync("Grandma", Card, leaving.Token);
+        var change = await rewind.Roster(leaveOnceSaved).AddAsync("Grandma", Card, leaving.Token);
 
         Assert.True(leaving.IsCancellationRequested);
         Assert.Equal(MemberChangeStatus.Saved, change.Status);
@@ -236,7 +235,7 @@ public sealed class MemberRosterTests
         var log = new ListLoggerProvider();
         using var logged = new LoggedContexts(rewind, log);
 
-        await Roster(rewind, logged).AddAsync("Grandma", Card, ct);
+        await rewind.Roster(logged).AddAsync("Grandma", Card, ct);
 
         Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
         Assert.DoesNotContain(log.Entries, entry => entry.Level >= LogLevel.Error);
@@ -253,7 +252,7 @@ public sealed class MemberRosterTests
         await AddMemberAsync(rewind, "Mom", Card, ct);
         var log = new ListLogger<MemberRoster>();
 
-        await new MemberRoster(rewind.DbFactory, log).AddAsync("Grandma", Card, ct);
+        await rewind.Roster(logger: log).AddAsync("Grandma", Card, ct);
 
         Assert.Equal([(LogLevel.Information, "Member card MEM-001 is Mom's already, so nothing was saved", (Exception?)null)], log.Entries);
     }
@@ -266,7 +265,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var log = new ListLogger<MemberRoster>();
-        var roster = new MemberRoster(rewind.DbFactory, log);
+        var roster = rewind.Roster(logger: log);
 
         var added = await roster.AddAsync("Granma", Card, ct);
         Assert.NotNull(added.Member);
@@ -304,7 +303,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var grandma = await AddMemberAsync(rewind, "Granma", Card, ct);
 
-        var change = await Roster(rewind).RenameAsync(grandma.Id, "Grandma", ct);
+        var change = await rewind.Roster().RenameAsync(grandma.Id, "Grandma", ct);
 
         var renamed = grandma with { Name = "Grandma" };
         Assert.Equal(new MemberChange(MemberChangeStatus.Saved, renamed), change);
@@ -319,7 +318,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var grandma = await AddMemberAsync(rewind, "Granma", Card, ct);
 
-        await Roster(rewind).RenameAsync(grandma.Id, "  Grandma  ", ct);
+        await rewind.Roster().RenameAsync(grandma.Id, "  Grandma  ", ct);
 
         Assert.Equal("Grandma", Assert.Single(await SavedMembersAsync(rewind, ct)).Name);
     }
@@ -332,7 +331,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var grandma = await AddMemberAsync(rewind, "Grandma", Card, ct);
 
-        var change = await Roster(rewind).RenameAsync(grandma.Id, " ", ct);
+        var change = await rewind.Roster().RenameAsync(grandma.Id, " ", ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.NoName, null), change);
         Assert.Equal([grandma], await SavedMembersAsync(rewind, ct));
@@ -348,7 +347,7 @@ public sealed class MemberRosterTests
         var grandma = await AddMemberAsync(rewind, "Grandma", Card, ct);
         var log = new ListLogger<MemberRoster>();
 
-        var change = await new MemberRoster(rewind.DbFactory, log).RenameAsync(grandma.Id, " Grandma ", ct);
+        var change = await rewind.Roster(logger: log).RenameAsync(grandma.Id, " Grandma ", ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.Saved, grandma), change);
         Assert.Empty(log.Entries);
@@ -362,7 +361,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var rename = () => Roster(rewind).RenameAsync(42, "Grandma", ct);
+        var rename = () => rewind.Roster().RenameAsync(42, "Grandma", ct);
 
         await Assert.ThrowsAsync<InvalidOperationException>(rename);
     }
@@ -386,7 +385,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var dad = await AddMemberAsync(rewind, "Dad", Card, ct);
 
-        var change = await Roster(rewind).SetActiveAsync(dad.Id, isActive: false, ct);
+        var change = await rewind.Roster().SetActiveAsync(dad.Id, isActive: false, ct);
 
         var inactive = dad with { IsActive = false };
         Assert.Equal(new MemberChange(MemberChangeStatus.Saved, inactive), change);
@@ -401,7 +400,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var dad = await AddMemberAsync(rewind, "Dad", Card, ct, isActive: false);
 
-        var change = await Roster(rewind).SetActiveAsync(dad.Id, isActive: true, ct);
+        var change = await rewind.Roster().SetActiveAsync(dad.Id, isActive: true, ct);
 
         var active = dad with { IsActive = true };
         Assert.Equal(new MemberChange(MemberChangeStatus.Saved, active), change);
@@ -418,7 +417,7 @@ public sealed class MemberRosterTests
         var dad = await AddMemberAsync(rewind, "Dad", Card, ct);
         var log = new ListLogger<MemberRoster>();
 
-        var change = await new MemberRoster(rewind.DbFactory, log).SetActiveAsync(dad.Id, isActive: true, ct);
+        var change = await rewind.Roster(logger: log).SetActiveAsync(dad.Id, isActive: true, ct);
 
         Assert.Equal(new MemberChange(MemberChangeStatus.Saved, dad), change);
         Assert.Empty(log.Entries);
@@ -431,7 +430,7 @@ public sealed class MemberRosterTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var deactivate = () => Roster(rewind).SetActiveAsync(42, isActive: false, ct);
+        var deactivate = () => rewind.Roster().SetActiveAsync(42, isActive: false, ct);
 
         await Assert.ThrowsAsync<InvalidOperationException>(deactivate);
     }
@@ -447,7 +446,7 @@ public sealed class MemberRosterTests
         await AddMemberAsync(rewind, "dave", "MEM-002", ct);
         await AddMemberAsync(rewind, "Carol", "MEM-003", ct);
 
-        var members = await Roster(rewind).ListAsync(ct);
+        var members = await rewind.Roster().ListAsync(ct);
 
         Assert.Equal(["Carol", "dave", "Zoe"], members.Select(m => m.Name));
     }
@@ -461,7 +460,7 @@ public sealed class MemberRosterTests
         await AddMemberAsync(rewind, "Sam", "MEM-002", ct);
         await AddMemberAsync(rewind, "Sam", "MEM-001", ct);
 
-        var members = await Roster(rewind).ListAsync(ct);
+        var members = await rewind.Roster().ListAsync(ct);
 
         Assert.Equal(["MEM-001", "MEM-002"], members.Select(m => m.CardBarcode));
     }
@@ -475,7 +474,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var dad = await AddMemberAsync(rewind, "Dad", Card, ct, isActive: false);
 
-        var members = await Roster(rewind).ListAsync(ct);
+        var members = await rewind.Roster().ListAsync(ct);
 
         Assert.Equal([dad], members);
     }
@@ -489,7 +488,7 @@ public sealed class MemberRosterTests
         var grandma = await AddMemberAsync(rewind, "Grandma", Card, ct);
         await AddMemberAsync(rewind, "Dad", "MEM-002", ct);
 
-        var member = await Roster(rewind).FindByCardAsync(Card, ct);
+        var member = await rewind.Roster().FindByCardAsync(Card, ct);
 
         Assert.Equal(grandma, member);
     }
@@ -503,7 +502,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var dad = await AddMemberAsync(rewind, "Dad", Card, ct, isActive: false);
 
-        var member = await Roster(rewind).FindByCardAsync(Card, ct);
+        var member = await rewind.Roster().FindByCardAsync(Card, ct);
 
         Assert.Equal(dad, member);
     }
@@ -516,7 +515,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         await AddMemberAsync(rewind, "Grandma", Card, ct);
 
-        var member = await Roster(rewind).FindByCardAsync("MEM-002", ct);
+        var member = await rewind.Roster().FindByCardAsync("MEM-002", ct);
 
         Assert.Null(member);
     }
@@ -530,7 +529,7 @@ public sealed class MemberRosterTests
         await rewind.StartAsync(ct);
         var grandma = await AddMemberAsync(rewind, "Grandma", Card, ct);
 
-        var member = await Roster(rewind).FindByCardAsync("mem-001", ct);
+        var member = await rewind.Roster().FindByCardAsync("mem-001", ct);
 
         Assert.Equal(grandma, member);
     }
@@ -559,7 +558,7 @@ public sealed class MemberRosterTests
         using var closing = new CancellationTokenSource();
         await closing.CancelAsync();
 
-        var find = () => Roster(rewind).FindByCardAsync(Card, closing.Token);
+        var find = () => rewind.Roster().FindByCardAsync(Card, closing.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(find);
     }
@@ -573,9 +572,6 @@ public sealed class MemberRosterTests
         var refusal = await Assert.ThrowsAsync<ArgumentNullException>(find);
         Assert.Equal("cardBarcode", refusal.ParamName);
     }
-
-    private static MemberRoster Roster(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null) =>
-        new(dbFactory ?? rewind.DbFactory, NullLogger<MemberRoster>.Instance);
 
     // For what's answered before the database is opened, such as a null.
     private static MemberRoster WithNoDatabase() => new(new NoDatabase("The roster"), NullLogger<MemberRoster>.Instance);

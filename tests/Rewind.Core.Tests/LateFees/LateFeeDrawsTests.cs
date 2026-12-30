@@ -1,10 +1,8 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
-using Rewind.Core.Data;
 using Rewind.Core.LateFees;
 using Rewind.Core.Members;
 using Rewind.Core.MovieNights;
@@ -31,7 +29,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "", ct);
-        var draws = Draws(rewind);
+        var draws = rewind.Draws();
 
         await draws.DrawAsync(member, ct);
         await NextNightAsync(rewind, ct);
@@ -52,7 +50,7 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag, ct);
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
         Assert.Equal(card, draw.Card);
         Assert.Equal(left, await SavedBagAsync(rewind, member, ct));
@@ -67,7 +65,7 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "OCC", ct);
         await AddMoviesAsync(rewind, 3, ct);
-        var draws = Draws(rewind);
+        var draws = rewind.Draws();
         var first = await draws.DrawAsync(member, ct);
         rewind.Time.Advance(TimeSpan.FromMinutes(5));
 
@@ -84,7 +82,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        var draws = Draws(rewind);
+        var draws = rewind.Draws();
         await draws.DrawAsync(member, ct);
 
         await draws.DrawAsync(member, ct);
@@ -99,7 +97,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        var draws = Draws(rewind);
+        var draws = rewind.Draws();
         var lastWeek = await draws.DrawAsync(member, ct);
         await NextNightAsync(rewind, ct);
 
@@ -119,7 +117,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        var draws = Draws(rewind);
+        var draws = rewind.Draws();
         var lastWeek = await draws.DrawAsync(member, ct);
         rewind.Time.Advance(TimeSpan.FromDays(7)); // and no Close Out
 
@@ -139,9 +137,9 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "", ct);
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
         Assert.Equal(night.Id, draw.BusinessDayId);
         Assert.Equal(Now(rewind), night.OpenedAt);
     }
@@ -153,10 +151,10 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "", ct);
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromHours(1));
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
         Assert.Equal(night.Id, draw.BusinessDayId);
     }
@@ -169,7 +167,7 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
         Assert.Equal([draw], await SavedDrawsAsync(rewind, ct));
         Assert.Equal((member, Card.Clear, Now(rewind)), (draw.MemberId, draw.Card, draw.DrawnAt));
@@ -183,7 +181,7 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var dad = await AddMemberAsync(rewind, "MEM-001", bag: "OCC", ct);
         var mom = await AddMemberAsync(rewind, "MEM-002", bag: "CCO", ct);
-        var draws = Draws(rewind);
+        var draws = rewind.Draws();
 
         var dads = await draws.DrawAsync(dad, ct);
         var moms = await draws.DrawAsync(mom, ct);
@@ -201,7 +199,7 @@ public sealed class LateFeeDrawsTests
         var member = await AddMemberAsync(rewind, MemberCard, bag: "O", ct);
         var movie = Assert.Single(await AddMoviesAsync(rewind, 1, ct));
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
         Assert.Equal(movie, draw.FlavorMovieId);
         Assert.Equal([draw], await SavedDrawsAsync(rewind, ct));
@@ -215,7 +213,7 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "O", ct);
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
         Assert.Equal(Card.Overdue, draw.Card);
         Assert.Null(draw.FlavorMovieId);
@@ -230,7 +228,7 @@ public sealed class LateFeeDrawsTests
         var member = await AddMemberAsync(rewind, MemberCard, bag: "C", ct);
         await AddMoviesAsync(rewind, 1, ct);
 
-        var draw = await Draws(rewind).DrawAsync(member, ct);
+        var draw = await rewind.Draws().DrawAsync(member, ct);
 
         Assert.Null(draw.FlavorMovieId);
     }
@@ -344,8 +342,8 @@ public sealed class LateFeeDrawsTests
             await AddWatchedAsync(rewind, [dad, mom], movie, Viewing.MaxStars, ct);
         }
 
-        var dads = await Draws(rewind, random: new Random(Seed)).DrawAsync(dad, ct);
-        var moms = await Draws(rewind, rewind.ContextsWith(new BackwardsReads(), pooled: false), random: new Random(Seed)).DrawAsync(mom, ct);
+        var dads = await rewind.Draws(random: new Random(Seed)).DrawAsync(dad, ct);
+        var moms = await rewind.Draws(rewind.ContextsWith(new BackwardsReads(), pooled: false), random: new Random(Seed)).DrawAsync(mom, ct);
 
         Assert.NotNull(dads.FlavorMovieId);
         Assert.Equal(dads.FlavorMovieId, moms.FlavorMovieId);
@@ -359,7 +357,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var members = await AddMembersAsync(rewind, ManyMembers, bag: "", ct);
-        var lastWeek = await Days(rewind).OpenOrCurrentAsync(ct);
+        var lastWeek = await rewind.Days().OpenOrCurrentAsync(ct);
         await AddDrawsAsync(rewind, members, lastWeek.Id, Card.Overdue, Now(rewind), ct);
         await NextNightAsync(rewind, ct);
 
@@ -377,10 +375,10 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var members = await AddMembersAsync(rewind, ManyMembers, bag: "", ct);
-        var twoWeeksAgo = await Days(rewind).OpenOrCurrentAsync(ct);
+        var twoWeeksAgo = await rewind.Days().OpenOrCurrentAsync(ct);
         await AddDrawsAsync(rewind, members, twoWeeksAgo.Id, Card.Overdue, Now(rewind).AddDays(1), ct);
         await NextNightAsync(rewind, ct);
-        var lastWeek = await Days(rewind).OpenOrCurrentAsync(ct);
+        var lastWeek = await rewind.Days().OpenOrCurrentAsync(ct);
         await AddDrawsAsync(rewind, members, lastWeek.Id, Card.Clear, Now(rewind).AddDays(-7), ct);
         await NextNightAsync(rewind, ct);
 
@@ -397,8 +395,8 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var members = await AddMembersAsync(rewind, ManyMembers * 2, bag: "", ct);
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
-        var service = Draws(rewind);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
+        var service = rewind.Draws();
         var draws = new List<LateFeeDrawRow>();
 
         foreach (var pair in members.Chunk(2))
@@ -419,7 +417,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        var draws = Draws(rewind, rewind.ContextsWith(new BeforeEachSave(cancellationToken => AnotherScanDrawsAsync(rewind, member, cancellationToken))));
+        var draws = rewind.Draws(rewind.ContextsWith(new BeforeEachSave(cancellationToken => AnotherScanDrawsAsync(rewind, member, cancellationToken))));
 
         var draw = await draws.DrawAsync(member, ct);
 
@@ -434,7 +432,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        var draws = Draws(rewind, rewind.ContextsWith(new BeforeEachSave(cancellationToken => AnotherScanDrawsAsync(rewind, member, cancellationToken))));
+        var draws = rewind.Draws(rewind.ContextsWith(new BeforeEachSave(cancellationToken => AnotherScanDrawsAsync(rewind, member, cancellationToken))));
 
         await draws.DrawAsync(member, ct);
 
@@ -449,7 +447,7 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var draw = () => Draws(rewind).DrawAsync(42, ct);
+        var draw = () => rewind.Draws().DrawAsync(42, ct);
 
         await Assert.ThrowsAsync<InvalidOperationException>(draw);
     }
@@ -464,7 +462,7 @@ public sealed class LateFeeDrawsTests
         var member = await AddMemberAsync(rewind, MemberCard, bag: "O", ct);
         var log = new ListLogger<LateFeeDraws>();
 
-        await Draws(rewind, logger: log).DrawAsync(member, ct);
+        await rewind.Draws(logger: log).DrawAsync(member, ct);
 
         Assert.Equal([(LogLevel.Information, "Member MEM-001, Dad, drew Overdue on business day 1", (Exception?)null)], log.Entries);
     }
@@ -476,10 +474,10 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        await Draws(rewind).DrawAsync(member, ct);
+        await rewind.Draws().DrawAsync(member, ct);
         var log = new ListLogger<LateFeeDraws>();
 
-        await Draws(rewind, logger: log).DrawAsync(member, ct);
+        await rewind.Draws(logger: log).DrawAsync(member, ct);
 
         Assert.Empty(log.Entries);
     }
@@ -493,11 +491,11 @@ public sealed class LateFeeDrawsTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
-        await Draws(rewind).DrawAsync(member, ct);
+        await rewind.Draws().DrawAsync(member, ct);
         var log = new ListLoggerProvider();
         using var logged = new LoggedContexts(rewind, log);
 
-        await Draws(rewind, logged).DrawAsync(member, ct);
+        await rewind.Draws(logged).DrawAsync(member, ct);
 
         Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
         Assert.DoesNotContain(log.Entries, entry => entry.Level >= LogLevel.Error);
@@ -514,7 +512,7 @@ public sealed class LateFeeDrawsTests
         using var leaving = new CancellationTokenSource();
         await leaving.CancelAsync();
 
-        var draw = () => Draws(rewind).DrawAsync(member, leaving.Token);
+        var draw = () => rewind.Draws().DrawAsync(member, leaving.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(draw);
         await using var db = rewind.OpenDb();
@@ -530,7 +528,7 @@ public sealed class LateFeeDrawsTests
         await rewind.StartAsync(ct);
         var member = await AddMemberAsync(rewind, MemberCard, bag: "CCO", ct);
         using var leaving = new CancellationTokenSource();
-        var draws = Draws(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var draws = rewind.Draws(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var draw = () => draws.DrawAsync(member, leaving.Token);
 
@@ -539,24 +537,18 @@ public sealed class LateFeeDrawsTests
         Assert.Equal("CCO", await SavedBagAsync(rewind, member, ct));
     }
 
-    private static LateFeeDraws Draws(
-        TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<LateFeeDraws>? logger = null, Random? random = null) =>
-        new(dbFactory ?? rewind.DbFactory, Days(rewind), rewind.Time, random ?? rewind.Random, logger ?? NullLogger<LateFeeDraws>.Instance);
-
-    private static BusinessDays Days(TempRewind rewind) => new(rewind.DbFactory, rewind.Time, NullLogger<BusinessDays>.Instance);
-
     private static DateTime Now(TempRewind rewind) => rewind.Time.GetUtcNow().UtcDateTime;
 
     // Close Out tonight, so next week's first member card opens another night.
     private static async Task NextNightAsync(TempRewind rewind, CancellationToken cancellationToken)
     {
-        await Days(rewind).CloseAsync(cancellationToken);
+        await rewind.Days().CloseAsync(cancellationToken);
         rewind.Time.Advance(TimeSpan.FromDays(7));
     }
 
     private static async Task<List<LateFeeDrawRow>> DrawForEachAsync(TempRewind rewind, int[] members, CancellationToken cancellationToken)
     {
-        var service = Draws(rewind);
+        var service = rewind.Draws();
         var draws = new List<LateFeeDrawRow>();
         foreach (var member in members)
         {
@@ -628,7 +620,7 @@ public sealed class LateFeeDrawsTests
     // What a second scan of the card saves, the moment before this one's save: its own draw, and its own bag.
     private static async Task AnotherScanDrawsAsync(TempRewind rewind, int memberId, CancellationToken cancellationToken)
     {
-        var night = await Days(rewind).OpenOrCurrentAsync(cancellationToken);
+        var night = await rewind.Days().OpenOrCurrentAsync(cancellationToken);
         await using var db = rewind.OpenDb();
         db.LateFeeDraws.Add(new LateFeeDraw { MemberId = memberId, BusinessDayId = night.Id, Card = Card.Clear, DrawnAt = Now(rewind) });
         (await db.Members.SingleAsync(m => m.Id == memberId, cancellationToken)).Bag = AnotherScansBag;

@@ -1,7 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using Rewind.Core.Data;
 using Rewind.Core.MovieNights;
 
 namespace Rewind.Core.Tests.MovieNights;
@@ -15,7 +13,7 @@ public sealed class BusinessDaysTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var night = await Days(rewind).OpenOrCurrentAsync(ct);
+        var night = await rewind.Days().OpenOrCurrentAsync(ct);
 
         var saved = Assert.Single(await SavedDaysAsync(rewind, ct));
         Assert.Equal(saved, night);
@@ -28,7 +26,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         var opened = await days.OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromMinutes(5));
 
@@ -47,7 +45,7 @@ public sealed class BusinessDaysTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         rewind.Time.SetUtcNow(new DateTimeOffset(2026, 10, 24, 23, 30, 0, TimeSpan.Zero));
-        var days = Days(rewind);
+        var days = rewind.Days();
         var opened = await days.OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromHours(5));
 
@@ -62,7 +60,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         var lastWeek = await days.OpenOrCurrentAsync(ct);
         await days.CloseAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(7));
@@ -81,7 +79,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind, rewind.ContextsWith(new BeforeEachSave(cancellationToken => OpenANightAsync(rewind, cancellationToken))));
+        var days = rewind.Days(rewind.ContextsWith(new BeforeEachSave(cancellationToken => OpenANightAsync(rewind, cancellationToken))));
 
         var night = await days.OpenOrCurrentAsync(ct);
 
@@ -100,7 +98,7 @@ public sealed class BusinessDaysTests
         var log = new ListLoggerProvider();
         using var logged = new LoggedContexts(rewind, log);
 
-        await Days(rewind, logged).OpenOrCurrentAsync(ct);
+        await rewind.Days(logged).OpenOrCurrentAsync(ct);
 
         Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
         Assert.DoesNotContain(log.Entries, entry => entry.Level >= LogLevel.Error);
@@ -116,7 +114,7 @@ public sealed class BusinessDaysTests
         await OpenANightAsync(rewind, ct);
         var log = new ListLogger<BusinessDays>();
 
-        await new BusinessDays(rewind.DbFactory, rewind.Time, log).OpenOrCurrentAsync(ct);
+        await rewind.Days(logger: log).OpenOrCurrentAsync(ct);
 
         Assert.Empty(log.Entries);
     }
@@ -132,7 +130,7 @@ public sealed class BusinessDaysTests
         using var leaving = new CancellationTokenSource();
         await leaving.CancelAsync();
 
-        var open = () => Days(rewind).OpenOrCurrentAsync(leaving.Token);
+        var open = () => rewind.Days().OpenOrCurrentAsync(leaving.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(open);
     }
@@ -145,7 +143,7 @@ public sealed class BusinessDaysTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         using var leaving = new CancellationTokenSource();
-        var days = Days(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var days = rewind.Days(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var open = () => days.OpenOrCurrentAsync(leaving.Token);
 
@@ -161,7 +159,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         var stale = await days.OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromHours(16) + TimeSpan.FromSeconds(1));
 
@@ -178,7 +176,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         var opened = await days.OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromHours(16));
 
@@ -199,7 +197,7 @@ public sealed class BusinessDaysTests
         await rewind.StartAsync(ct);
         var opened = await OpenANightAsync(rewind, ct, openedAt: Now(rewind) + TimeSpan.FromDays(7));
 
-        var current = await Days(rewind).OpenOrCurrentAsync(ct);
+        var current = await rewind.Days().OpenOrCurrentAsync(ct);
 
         Assert.Equal(opened, current);
         Assert.Equal([opened], await SavedDaysAsync(rewind, ct));
@@ -218,7 +216,7 @@ public sealed class BusinessDaysTests
         var log = new ListLoggerProvider();
         using var logged = new LoggedContexts(rewind, log);
 
-        await Days(rewind, logged).OpenOrCurrentAsync(ct);
+        await rewind.Days(logged).OpenOrCurrentAsync(ct);
 
         Assert.Equal(2, (await SavedDaysAsync(rewind, ct)).Count); // last week's, closed, and tonight's
         Assert.Contains(log.Entries, entry => entry.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)); // the log is EF Core's
@@ -233,10 +231,10 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var stale = await Days(rewind).OpenOrCurrentAsync(ct);
+        var stale = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(7));
         BusinessDayRow? theirs = null;
-        var days = Days(rewind, rewind.ContextsWith(new BeforeEachSave(async cancellationToken => theirs ??= await AnotherScanEndsItAsync(rewind, stale.Id, cancellationToken))));
+        var days = rewind.Days(rewind.ContextsWith(new BeforeEachSave(async cancellationToken => theirs ??= await AnotherScanEndsItAsync(rewind, stale.Id, cancellationToken))));
 
         var night = await days.OpenOrCurrentAsync(ct);
 
@@ -251,10 +249,10 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var stale = await Days(rewind).OpenOrCurrentAsync(ct);
+        var stale = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(7));
         BusinessDayRow? theirs = null;
-        var days = Days(rewind, rewind.ContextsWith(new BeforeEachSave(async cancellationToken => theirs ??= await AnotherScanEndsItAsync(rewind, stale.Id, cancellationToken))));
+        var days = rewind.Days(rewind.ContextsWith(new BeforeEachSave(async cancellationToken => theirs ??= await AnotherScanEndsItAsync(rewind, stale.Id, cancellationToken))));
 
         await days.OpenOrCurrentAsync(ct);
 
@@ -269,13 +267,13 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var stale = await Days(rewind).OpenOrCurrentAsync(ct);
+        var stale = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(7));
         BusinessDayRow? theirs = null;
         var contexts = rewind.ContextsWith(new BeforeEachSave(async cancellationToken => theirs ??= await AnotherScanEndsItAsync(rewind, stale.Id, cancellationToken)));
         var log = new ListLogger<BusinessDays>();
 
-        await new BusinessDays(contexts, rewind.Time, log).OpenOrCurrentAsync(ct);
+        await rewind.Days(contexts, log).OpenOrCurrentAsync(ct);
 
         Assert.NotNull(theirs); // the other scan got in
         Assert.Empty(log.Entries);
@@ -289,10 +287,10 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var stale = await Days(rewind).OpenOrCurrentAsync(ct);
+        var stale = await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(7));
         using var leaving = new CancellationTokenSource();
-        var days = Days(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var days = rewind.Days(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var open = () => days.OpenOrCurrentAsync(leaving.Token);
 
@@ -312,7 +310,7 @@ public sealed class BusinessDaysTests
         rewind.Time.Advance(TimeSpan.FromDays(7));
         var log = new ListLogger<BusinessDays>();
 
-        await new BusinessDays(rewind.DbFactory, rewind.Time, log).OpenOrCurrentAsync(ct);
+        await rewind.Days(logger: log).OpenOrCurrentAsync(ct);
 
         Assert.Equal(
             [
@@ -333,7 +331,7 @@ public sealed class BusinessDaysTests
         rewind.Time.Advance(TimeSpan.FromHours(16));
         var log = new ListLogger<BusinessDays>();
 
-        await new BusinessDays(rewind.DbFactory, rewind.Time, log).OpenOrCurrentAsync(ct);
+        await rewind.Days(logger: log).OpenOrCurrentAsync(ct);
 
         Assert.Empty(log.Entries);
     }
@@ -347,7 +345,7 @@ public sealed class BusinessDaysTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var current = await Days(rewind).CurrentAsync(ct);
+        var current = await rewind.Days().CurrentAsync(ct);
 
         Assert.Null(current);
         Assert.Empty(await SavedDaysAsync(rewind, ct));
@@ -362,7 +360,7 @@ public sealed class BusinessDaysTests
         var opened = await OpenANightAsync(rewind, ct);
         rewind.Time.Advance(TimeSpan.FromHours(3));
 
-        var current = await Days(rewind).CurrentAsync(ct);
+        var current = await rewind.Days().CurrentAsync(ct);
 
         Assert.Equal(opened, current);
     }
@@ -377,7 +375,7 @@ public sealed class BusinessDaysTests
         var opened = await OpenANightAsync(rewind, ct);
         rewind.Time.Advance(TimeSpan.FromHours(16));
 
-        var current = await Days(rewind).CurrentAsync(ct);
+        var current = await rewind.Days().CurrentAsync(ct);
 
         Assert.Equal(opened, current);
     }
@@ -393,7 +391,7 @@ public sealed class BusinessDaysTests
         var stale = await OpenANightAsync(rewind, ct);
         rewind.Time.Advance(TimeSpan.FromHours(16) + TimeSpan.FromSeconds(1));
 
-        var current = await Days(rewind).CurrentAsync(ct);
+        var current = await rewind.Days().CurrentAsync(ct);
 
         Assert.Null(current);
         Assert.Equal([stale], await SavedDaysAsync(rewind, ct));
@@ -405,7 +403,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         await days.OpenOrCurrentAsync(ct);
         await days.CloseAsync(ct);
 
@@ -424,7 +422,7 @@ public sealed class BusinessDaysTests
         await rewind.StartAsync(ct);
         var opened = await OpenANightAsync(rewind, ct, openedAt: Now(rewind) + TimeSpan.FromDays(7));
 
-        var current = await Days(rewind).CurrentAsync(ct);
+        var current = await rewind.Days().CurrentAsync(ct);
 
         Assert.Equal(opened, current);
     }
@@ -448,7 +446,7 @@ public sealed class BusinessDaysTests
 
         var log = new ListLogger<BusinessDays>();
 
-        await new BusinessDays(rewind.DbFactory, rewind.Time, log).CurrentAsync(ct);
+        await rewind.Days(logger: log).CurrentAsync(ct);
 
         Assert.Empty(log.Entries);
     }
@@ -464,7 +462,7 @@ public sealed class BusinessDaysTests
         using var leaving = new CancellationTokenSource();
         await leaving.CancelAsync();
 
-        var read = () => Days(rewind).CurrentAsync(leaving.Token);
+        var read = () => rewind.Days().CurrentAsync(leaving.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(read);
     }
@@ -475,7 +473,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         var opened = await days.OpenOrCurrentAsync(ct);
         rewind.Time.Advance(TimeSpan.FromHours(3));
 
@@ -494,7 +492,7 @@ public sealed class BusinessDaysTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var closing = await Days(rewind).CloseAsync(ct);
+        var closing = await rewind.Days().CloseAsync(ct);
 
         Assert.Equal(new BusinessDayClosing(BusinessDayClosingStatus.NothingOpen, null), closing);
         Assert.Empty(await SavedDaysAsync(rewind, ct));
@@ -507,7 +505,7 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var days = Days(rewind);
+        var days = rewind.Days();
         var opened = await days.OpenOrCurrentAsync(ct);
         await days.CloseAsync(ct);
         var closedAt = Now(rewind);
@@ -528,7 +526,7 @@ public sealed class BusinessDaysTests
         await rewind.StartAsync(ct);
         var log = new ListLogger<BusinessDays>();
 
-        await new BusinessDays(rewind.DbFactory, rewind.Time, log).CloseAsync(ct);
+        await rewind.Days(logger: log).CloseAsync(ct);
 
         Assert.Empty(log.Entries);
     }
@@ -543,7 +541,7 @@ public sealed class BusinessDaysTests
         using var leaving = new CancellationTokenSource();
         await leaving.CancelAsync();
 
-        var close = () => Days(rewind).CloseAsync(leaving.Token);
+        var close = () => rewind.Days().CloseAsync(leaving.Token);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(close);
     }
@@ -555,9 +553,9 @@ public sealed class BusinessDaysTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
-        var opened = await Days(rewind).OpenOrCurrentAsync(ct);
+        var opened = await rewind.Days().OpenOrCurrentAsync(ct);
         using var leaving = new CancellationTokenSource();
-        var days = Days(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var days = rewind.Days(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var close = () => days.CloseAsync(leaving.Token);
 
@@ -573,7 +571,7 @@ public sealed class BusinessDaysTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
         var log = new ListLogger<BusinessDays>();
-        var days = new BusinessDays(rewind.DbFactory, rewind.Time, log);
+        var days = rewind.Days(logger: log);
 
         await days.OpenOrCurrentAsync(ct);
         await days.CloseAsync(ct);
@@ -585,9 +583,6 @@ public sealed class BusinessDaysTests
             ],
             log.Entries);
     }
-
-    private static BusinessDays Days(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null) =>
-        new(dbFactory ?? rewind.DbFactory, rewind.Time, NullLogger<BusinessDays>.Instance);
 
     private static DateTime Now(TempRewind rewind) => rewind.Time.GetUtcNow().UtcDateTime;
 

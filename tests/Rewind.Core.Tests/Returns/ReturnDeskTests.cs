@@ -1,14 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
-using Rewind.Core.Data;
-using Rewind.Core.LateFees;
 using Rewind.Core.Members;
-using Rewind.Core.MovieNights;
 using Rewind.Core.Returns;
-using Rewind.Core.StoreManager;
 using Rewind.Core.Tests.Checkout;
 
 namespace Rewind.Core.Tests.Returns;
@@ -47,7 +42,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label);
         rewind.Time.Advance(TimeSpan.FromHours(1));
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(CheckInStatus.CheckedIn, checkIn.Status);
         Assert.Equal(CaseStatus.OnShelf, await StatusOfAsync(rewind, Label, ct));
@@ -89,7 +84,7 @@ public sealed class ReturnDeskTests
         var family = await AddFamilyAsync(rewind, ct);
         await AddCaseAsync(rewind, Label, Halloween, ct);
         await RentAsync(rewind, ct, Label);
-        await new MemberRoster(rewind.DbFactory, NullLogger<MemberRoster>.Instance).SetActiveAsync(family.Dad, isActive: false, ct);
+        await rewind.Roster().SetActiveAsync(family.Dad, isActive: false, ct);
 
         var rental = await CheckedInAsync(rewind, Label, ct);
 
@@ -119,7 +114,7 @@ public sealed class ReturnDeskTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.NoSuchCase, null), checkIn);
     }
@@ -133,7 +128,7 @@ public sealed class ReturnDeskTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var checkIn = await Desk(rewind, new NoDatabase("The return desk")).CheckInAsync(FactoryUpc, ct);
+        var checkIn = await rewind.Desk(new NoDatabase("The return desk")).CheckInAsync(FactoryUpc, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.NoSuchCase, null), checkIn);
     }
@@ -151,7 +146,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, OtherLabel);
         await CheckedInAsync(rewind, OtherLabel, ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.AlreadyOnShelf, null), checkIn);
     }
@@ -171,9 +166,9 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label, OtherLabel);
         var returned = await CheckedInAsync(rewind, Label, ct);
         var other = await CheckedInAsync(rewind, OtherLabel, ct);
-        await Desk(rewind).LogWhoWatchedAsync(other.RentalItemId, [new Watcher(family.Mom, 3)], ct);
+        await rewind.Desk().LogWhoWatchedAsync(other.RentalItemId, [new Watcher(family.Mom, 3)], ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(CheckInStatus.AlreadyOnShelf, checkIn.Status);
         Assert.Equal(returned.RentalItemId, checkIn.Rental?.RentalItemId);
@@ -189,9 +184,9 @@ public sealed class ReturnDeskTests
         await AddCaseAsync(rewind, Label, Halloween, ct);
         await RentAsync(rewind, ct, Label);
         var returned = await CheckedInAsync(rewind, Label, ct);
-        await Desk(rewind).LogWhoWatchedAsync(returned.RentalItemId, [new Watcher(family.Dad, 5)], ct);
+        await rewind.Desk().LogWhoWatchedAsync(returned.RentalItemId, [new Watcher(family.Dad, 5)], ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.AlreadyOnShelf, null), checkIn);
     }
@@ -210,9 +205,9 @@ public sealed class ReturnDeskTests
         await CheckedInAsync(rewind, Label, ct);
         await RentAsync(rewind, ct, Label);
         var again = await CheckedInAsync(rewind, Label, ct);
-        await Desk(rewind).LogWhoWatchedAsync(again.RentalItemId, [new Watcher(family.Dad, 4)], ct);
+        await rewind.Desk().LogWhoWatchedAsync(again.RentalItemId, [new Watcher(family.Dad, 4)], ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.AlreadyOnShelf, null), checkIn);
     }
@@ -230,7 +225,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label);
         await SetStatusAsync(rewind, Label, CaseStatus.Retired, ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.Retired, null), checkIn);
         Assert.Equal(CaseStatus.Retired, await StatusOfAsync(rewind, Label, ct));
@@ -248,10 +243,10 @@ public sealed class ReturnDeskTests
         await AddFamilyAsync(rewind, ct);
         await AddCaseAsync(rewind, Label, Halloween, ct);
         await RentAsync(rewind, ct, Label);
-        await Days(rewind).CloseAsync(ct);
+        await rewind.Days().CloseAsync(ct);
         rewind.Time.Advance(TimeSpan.FromDays(1));
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(CheckInStatus.CheckedIn, checkIn.Status);
         await using var db = rewind.OpenDb();
@@ -274,7 +269,7 @@ public sealed class ReturnDeskTests
         await CheckedInAsync(rewind, Label, ct);
         await SetStatusAsync(rewind, Label, CaseStatus.CheckedOut, ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(new CheckIn(CheckInStatus.Reshelved, null), checkIn);
         Assert.Equal(CaseStatus.OnShelf, await StatusOfAsync(rewind, Label, ct));
@@ -291,7 +286,7 @@ public sealed class ReturnDeskTests
         await SetStatusAsync(rewind, Label, CaseStatus.CheckedOut, ct);
         var log = new ListLogger<ReturnDesk>();
 
-        await Desk(rewind, logger: log).CheckInAsync(Label, ct);
+        await rewind.Desk(logger: log).CheckInAsync(Label, ct);
 
         Assert.Equal(
             [(LogLevel.Warning, "Case RV-00042 was checked out with no rental out, which only a hand edit leaves, so it's back on the shelf", (Exception?)null)],
@@ -311,7 +306,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label);
         await SetStatusAsync(rewind, Label, CaseStatus.OnShelf, ct);
 
-        var checkIn = await Desk(rewind).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk().CheckInAsync(Label, ct);
 
         Assert.Equal(CheckInStatus.CheckedIn, checkIn.Status);
         Assert.NotNull(Assert.Single(await ItemsAsync(rewind, ct)).ReturnedAt);
@@ -332,7 +327,7 @@ public sealed class ReturnDeskTests
         await SetStatusAsync(rewind, OtherLabel, CaseStatus.OnShelf, ct);
         var log = new ListLogger<ReturnDesk>();
 
-        await Desk(rewind, logger: log).CheckInAsync(OtherLabel, ct);
+        await rewind.Desk(logger: log).CheckInAsync(OtherLabel, ct);
 
         Assert.Equal(
             [
@@ -375,7 +370,7 @@ public sealed class ReturnDeskTests
         await AddCaseAsync(rewind, Label, Halloween, ct);
         await RentAsync(rewind, ct, Label);
         using var leaving = new CancellationTokenSource();
-        var desk = Desk(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var desk = rewind.Desk(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var checkIn = () => desk.CheckInAsync(Label, leaving.Token);
 
@@ -396,7 +391,7 @@ public sealed class ReturnDeskTests
         await AddCaseAsync(rewind, Label, Halloween, ct);
         await RentAsync(rewind, ct, Label);
         using var leaving = new CancellationTokenSource();
-        var desk = Desk(rewind, rewind.ContextsWith(new AfterEachCommit(_ => leaving.CancelAsync())));
+        var desk = rewind.Desk(rewind.ContextsWith(new AfterEachCommit(_ => leaving.CancelAsync())));
 
         var checkIn = await desk.CheckInAsync(Label, leaving.Token);
 
@@ -419,11 +414,11 @@ public sealed class ReturnDeskTests
         var firstBack = rewind.Time.GetUtcNow().UtcDateTime;
         var first = rewind.ContextsWith(new BeforeEachTransaction(async token =>
         {
-            await Desk(rewind).CheckInAsync(Label, token);
+            await rewind.Desk().CheckInAsync(Label, token);
             rewind.Time.Advance(TimeSpan.FromMinutes(1)); // so a second return time would differ
         }));
 
-        var checkIn = await Desk(rewind, first).CheckInAsync(Label, ct);
+        var checkIn = await rewind.Desk(first).CheckInAsync(Label, ct);
 
         Assert.Equal(CheckInStatus.AlreadyOnShelf, checkIn.Status);
         Assert.Equal(firstBack, Assert.Single(await ItemsAsync(rewind, ct)).ReturnedAt);
@@ -443,7 +438,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label, OtherLabel);
         var log = new ListLogger<ReturnDesk>();
 
-        await Desk(rewind, logger: log).CheckInAsync(OtherLabel, ct);
+        await rewind.Desk(logger: log).CheckInAsync(OtherLabel, ct);
 
         Assert.Equal([(LogLevel.Information, "Checked in case RV-00043, rental item 2 of rental 1", (Exception?)null)], log.Entries);
     }
@@ -458,7 +453,7 @@ public sealed class ReturnDeskTests
         await AddCaseAsync(rewind, Label, Halloween, ct);
         var log = new ListLogger<ReturnDesk>();
 
-        await Desk(rewind, logger: log).CheckInAsync(Label, ct);
+        await rewind.Desk(logger: log).CheckInAsync(Label, ct);
 
         Assert.Empty(log.Entries);
     }
@@ -471,7 +466,7 @@ public sealed class ReturnDeskTests
         await rewind.StartAsync(ct);
 
         // NET-1: null on purpose, past the compiler's check, since this tests what CheckInAsync does with one.
-        var checkIn = () => Desk(rewind).CheckInAsync(null!, ct);
+        var checkIn = () => rewind.Desk().CheckInAsync(null!, ct);
 
         var refusal = await Assert.ThrowsAsync<ArgumentNullException>(checkIn);
         Assert.Equal("storeLabel", refusal.ParamName);
@@ -490,7 +485,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label);
         var rental = await CheckedInAsync(rewind, Label, ct);
 
-        var logged = await Desk(rewind).LogWhoWatchedAsync(
+        var logged = await rewind.Desk().LogWhoWatchedAsync(
             rental.RentalItemId,
             [new Watcher(family.Dad, 5), new Watcher(family.Mom, 4), new Watcher(family.Ava, null)],
             ct);
@@ -519,7 +514,7 @@ public sealed class ReturnDeskTests
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
 
-        var logged = await Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, stars)], ct);
+        var logged = await rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, stars)], ct);
 
         Assert.Equal(WatchLogStatus.Logged, logged);
         Assert.Equal([(family.Dad, (int?)stars)], await WatchLogAsync(rewind, ct));
@@ -535,9 +530,9 @@ public sealed class ReturnDeskTests
         await rewind.StartAsync(ct);
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
-        await Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5), new Watcher(family.Mom, 4)], ct);
+        await rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5), new Watcher(family.Mom, 4)], ct);
 
-        var second = await Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Ava, 3)], ct);
+        var second = await rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Ava, 3)], ct);
 
         Assert.Equal(WatchLogStatus.AlreadyLogged, second);
         Assert.Equal([(family.Dad, (int?)5), (family.Mom, 4)], await WatchLogAsync(rewind, ct));
@@ -556,9 +551,9 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label, OtherLabel);
         var first = await CheckedInAsync(rewind, Label, ct);
         var second = await CheckedInAsync(rewind, OtherLabel, ct);
-        await Desk(rewind).LogWhoWatchedAsync(first.RentalItemId, [new Watcher(family.Dad, 5)], ct);
+        await rewind.Desk().LogWhoWatchedAsync(first.RentalItemId, [new Watcher(family.Dad, 5)], ct);
 
-        var logged = await Desk(rewind).LogWhoWatchedAsync(second.RentalItemId, [new Watcher(family.Dad, 4)], ct);
+        var logged = await rewind.Desk().LogWhoWatchedAsync(second.RentalItemId, [new Watcher(family.Dad, 4)], ct);
 
         Assert.Equal(WatchLogStatus.Logged, logged);
         Assert.Equal([(family.Dad, (int?)5), (family.Dad, 4)], await WatchLogAsync(rewind, ct));
@@ -574,9 +569,9 @@ public sealed class ReturnDeskTests
         await rewind.StartAsync(ct);
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
-        var first = rewind.ContextsWith(new BeforeEachTransaction(token => Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Mom, 4)], token)));
+        var first = rewind.ContextsWith(new BeforeEachTransaction(token => rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Mom, 4)], token)));
 
-        var logged = await Desk(rewind, first).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5)], ct);
+        var logged = await rewind.Desk(first).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5)], ct);
 
         Assert.Equal(WatchLogStatus.AlreadyLogged, logged);
         Assert.Equal([(family.Mom, (int?)4)], await WatchLogAsync(rewind, ct));
@@ -591,7 +586,7 @@ public sealed class ReturnDeskTests
         await using var rewind = new TempRewind();
         await rewind.StartAsync(ct);
 
-        var logged = await Desk(rewind, new NoDatabase("The return desk")).LogWhoWatchedAsync(SaleParts.NoSuchId, [], ct);
+        var logged = await rewind.Desk(new NoDatabase("The return desk")).LogWhoWatchedAsync(SaleParts.NoSuchId, [], ct);
 
         Assert.Equal(WatchLogStatus.NoWatchers, logged);
     }
@@ -608,7 +603,7 @@ public sealed class ReturnDeskTests
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
 
-        var log = () => Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5), new Watcher(family.Mom, stars)], ct);
+        var log = () => rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5), new Watcher(family.Mom, stars)], ct);
 
         var refusal = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(log);
         Assert.Equal("watchers", refusal.ParamName);
@@ -625,7 +620,7 @@ public sealed class ReturnDeskTests
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
 
-        var log = () => Desk(rewind).LogWhoWatchedAsync(
+        var log = () => rewind.Desk().LogWhoWatchedAsync(
             rental.RentalItemId,
             [new Watcher(family.Dad, 5), new Watcher(family.Mom, 4), new Watcher(family.Dad, 3)],
             ct);
@@ -644,7 +639,7 @@ public sealed class ReturnDeskTests
         await rewind.StartAsync(ct);
         var family = await AddFamilyAsync(rewind, ct);
 
-        var log = () => Desk(rewind).LogWhoWatchedAsync(SaleParts.NoSuchId, [new Watcher(family.Dad, 5)], ct);
+        var log = () => rewind.Desk().LogWhoWatchedAsync(SaleParts.NoSuchId, [new Watcher(family.Dad, 5)], ct);
 
         await Assert.ThrowsAsync<InvalidOperationException>(log);
         Assert.Empty(await WatchLogAsync(rewind, ct));
@@ -662,7 +657,7 @@ public sealed class ReturnDeskTests
         await RentAsync(rewind, ct, Label);
         var stillOut = Assert.Single(await ItemsAsync(rewind, ct));
 
-        var log = () => Desk(rewind).LogWhoWatchedAsync(stillOut.Id, [new Watcher(family.Dad, 5)], ct);
+        var log = () => rewind.Desk().LogWhoWatchedAsync(stillOut.Id, [new Watcher(family.Dad, 5)], ct);
 
         await Assert.ThrowsAsync<InvalidOperationException>(log);
         Assert.Empty(await WatchLogAsync(rewind, ct));
@@ -679,7 +674,7 @@ public sealed class ReturnDeskTests
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
 
-        var log = () => Desk(rewind).LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5), new Watcher(SaleParts.NoSuchId, 4)], ct);
+        var log = () => rewind.Desk().LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5), new Watcher(SaleParts.NoSuchId, 4)], ct);
 
         await SqliteAssert.RefusesAsync(SqliteConstraint.ForeignKey, log);
         Assert.Empty(await WatchLogAsync(rewind, ct));
@@ -695,7 +690,7 @@ public sealed class ReturnDeskTests
         var family = await AddFamilyAsync(rewind, ct);
         var rental = await ReturnedAsync(rewind, ct);
         using var leaving = new CancellationTokenSource();
-        var desk = Desk(rewind, rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
+        var desk = rewind.Desk(rewind.ContextsWith(new BeforeEachSave(_ => leaving.CancelAsync())));
 
         var log = () => desk.LogWhoWatchedAsync(rental.RentalItemId, [new Watcher(family.Dad, 5)], leaving.Token);
 
@@ -714,7 +709,7 @@ public sealed class ReturnDeskTests
         var rental = await ReturnedAsync(rewind, ct);
         var log = new ListLogger<ReturnDesk>();
 
-        await Desk(rewind, logger: log).LogWhoWatchedAsync(
+        await rewind.Desk(logger: log).LogWhoWatchedAsync(
             rental.RentalItemId,
             [new Watcher(family.Dad, 5), new Watcher(family.Mom, 4), new Watcher(family.Ava, null)],
             ct);
@@ -730,35 +725,17 @@ public sealed class ReturnDeskTests
         await rewind.StartAsync(ct);
 
         // NET-1: null on purpose, past the compiler's check, since this tests what LogWhoWatchedAsync does with one.
-        var log = () => Desk(rewind).LogWhoWatchedAsync(SaleParts.NoSuchId, null!, ct);
+        var log = () => rewind.Desk().LogWhoWatchedAsync(SaleParts.NoSuchId, null!, ct);
 
         var refusal = await Assert.ThrowsAsync<ArgumentNullException>(log);
         Assert.Equal("watchers", refusal.ParamName);
     }
 
-    private static ReturnDesk Desk(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<ReturnDesk>? logger = null) =>
-        new(
-            dbFactory ?? rewind.DbFactory,
-            new MemberRoster(rewind.DbFactory, NullLogger<MemberRoster>.Instance),
-            rewind.Time,
-            logger ?? NullLogger<ReturnDesk>.Instance);
-
-    private static CheckoutCounter Counter(TempRewind rewind) =>
-        new(
-            rewind.DbFactory,
-            new MemberRoster(rewind.DbFactory, NullLogger<MemberRoster>.Instance),
-            new LateFeeDraws(rewind.DbFactory, Days(rewind), rewind.Time, rewind.Random, NullLogger<LateFeeDraws>.Instance),
-            new StorePrices(rewind.DbFactory, NullLogger<StorePrices>.Instance),
-            rewind.Time,
-            NullLogger<CheckoutCounter>.Instance);
-
-    private static BusinessDays Days(TempRewind rewind) => new(rewind.DbFactory, rewind.Time, NullLogger<BusinessDays>.Instance);
-
     // Dad rents the cases in one sale at the real counter, which opens the night, and the sale completes past
     // midnight. From each case, the movie the screen lists last is picked.
     private static async Task RentAsync(TempRewind rewind, CancellationToken cancellationToken, params string[] labels)
     {
-        var counter = Counter(rewind);
+        var counter = rewind.Counter();
         var sale = Assert.IsType<OpenedSale>((await counter.StartAsync(DadsCard, cancellationToken)).Sale);
         var items = new List<TicketItem>();
         foreach (var label in labels)
@@ -775,7 +752,7 @@ public sealed class ReturnDeskTests
 
     private static async Task<ReturnedRental> CheckedInAsync(TempRewind rewind, string label, CancellationToken cancellationToken)
     {
-        var checkIn = await Desk(rewind).CheckInAsync(label, cancellationToken);
+        var checkIn = await rewind.Desk().CheckInAsync(label, cancellationToken);
         Assert.Equal(CheckInStatus.CheckedIn, checkIn.Status);
         return Assert.IsType<ReturnedRental>(checkIn.Rental);
     }

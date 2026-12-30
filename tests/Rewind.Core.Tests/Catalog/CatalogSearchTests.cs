@@ -834,7 +834,7 @@ public sealed class CatalogSearchTests
         var choices = await SearchFor(rewind).ChoicesAsync(ct);
 
         Assert.Equal([("ava", true), ("Dad", true), ("Grandpa", false), ("Mom", true)], choices.Members.Select(member => (member.Name, member.IsActive)));
-        Assert.Equal(await RosterFor(rewind.DbFactory).ListAsync(ct), choices.Members);
+        Assert.Equal(await rewind.Roster().ListAsync(ct), choices.Members);
     }
 
     // NET-7: the call hands its token on to its first read, the genres', so a screen that closes stops it before it sends
@@ -1499,7 +1499,7 @@ public sealed class CatalogSearchTests
         return new(
             contexts,
             ShelvesFor(rewind, contexts),
-            RosterFor(contexts),
+            rewind.Roster(contexts),
             HistoryFor(rewind, contexts),
             posters,
             rewind.Time,
@@ -1507,9 +1507,7 @@ public sealed class CatalogSearchTests
     }
 
     private static DisplayShelves ShelvesFor(TempRewind rewind, IDbContextFactory<RewindDb> contexts) =>
-        new(contexts, new BusinessDays(contexts, rewind.Time, NullLogger<BusinessDays>.Instance), rewind.Time, NullLogger<DisplayShelves>.Instance);
-
-    private static MemberRoster RosterFor(IDbContextFactory<RewindDb> contexts) => new(contexts, NullLogger<MemberRoster>.Instance);
+        new(contexts, rewind.Days(contexts), rewind.Time, NullLogger<DisplayShelves>.Instance);
 
     private static WatchHistory HistoryFor(TempRewind rewind, IDbContextFactory<RewindDb> contexts) => new(contexts, rewind.Time);
 
