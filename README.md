@@ -78,7 +78,7 @@ Intake finds each movie on [TMDB](https://www.themoviedb.org/), and the TMDB ref
   dotnet user-secrets set Tmdb:AccessToken <token> --project src/Rewind.Register
   ```
 
-- **On the register,** keep it in `C:\Rewind\keys\secrets.json`. Only the Counter account should be able to open the `keys` folder.
+- **On the register,** keep it in `C:\Rewind\keys\secrets.json`. Only the Counter account should be able to open the `keys` folder, and that account comes with the mini PC. Until then the register runs under the desktop PC's everyday account, and only that account, SYSTEM and Administrators can open the folder.
 
   ```json
   { "Tmdb": { "AccessToken": "<token>" } }
@@ -183,7 +183,7 @@ The status bar shows the day of the newest backup, such as **Last backup: Friday
 
 A night nobody closed out ends by itself at the first member card scanned at Checkout more than 16 hours after it opened, such as at the next movie night. That card opens a new night, where each member draws a late-fee card again, and a late fee left unpaid on the old night is never charged ([ADR-0014](docs/adr/0014-a-night-nobody-closed-ends-at-the-next-nights-first-card.md)). Nothing is backed up then: the new night's Close Out backs up both, and the log has a warning that names the night that ended by itself and when it opened (see [Logs](#logs)).
 
-Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). Nothing reads it yet: once the NAS is running, Close Out uploads it there for the family's phones (Build Plan 7.2). [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
+Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). Nothing reads it yet: the NAS is ready, and Close Out uploads the catalog there for the family's phones once Build Plan 7.2 is built. [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
 
 ### The backup drive
 
