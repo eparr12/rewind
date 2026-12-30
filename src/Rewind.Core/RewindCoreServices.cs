@@ -87,7 +87,7 @@ public static class RewindCoreServices
         services.AddSingleton<ICloseOutRegister>(provider => provider.GetRequiredService<CloseOutRegister>());
         services.AddSingleton<ICloseOutEvents>(provider => provider.GetRequiredService<CloseOutRegister>());
 
-        // No NAS is allowed: only the copy to it needs one (GEN-7). The other settings matter once there's a host.
+        // A missing NAS is allowed: only the copy to it needs one (GEN-7). The other settings matter once there's a host.
         services.AddOptions<NasOptions>()
             .Bind(configuration.GetSection(NasOptions.SectionName))
             .Validate(nas => !nas.IsSetUp || NasOptions.IsFingerprint(nas.HostKeySha256), "Nas:HostKeySha256 must be the fingerprint of the NAS's Ed25519 host key: 43 characters of base64, with no \"SHA256:\" in front.")

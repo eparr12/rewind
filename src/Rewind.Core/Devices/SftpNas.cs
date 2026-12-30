@@ -1,4 +1,3 @@
-using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Renci.SshNet;
@@ -63,15 +62,10 @@ public sealed partial class SftpNas(
             await client.ConnectAsync(cancellationToken);
             return new(NasStatus.Connected, new Connection(client));
         }
-        catch (Exception e)
+        catch (Exception e) // GEN-7: any kind, since SSH.NET throws many for a machine that talks nonsense
         {
             client.Dispose();
             cancellationToken.ThrowIfCancellationRequested(); // once the caller has cancelled, a failure is its cancel
-            if (!IsTheNass(e))
-            {
-                throw;
-            }
-
             return new(WhyNot(e, shown));
         }
     }
@@ -114,7 +108,8 @@ public sealed partial class SftpNas(
                 LogNotLetIn(logger, failure, _nas.Host, _nas.User, _keyFile);
                 return NasStatus.NotLetIn;
 
-            // SSH.NET gives this one reason both for a host key we refuse and for a machine with none of the kind we ask for.
+            // SSH.NET has one reason for a host key we refuse and for none to refuse: the machine has no key of the one kind
+            // it's asked for, or shows a copy of one that it can't sign with.
             case SshConnectionException { DisconnectReason: DisconnectReason.KeyExchangeFailed } when shown is null:
                 LogNoHostKey(logger, failure, _nas.Host);
                 return NasStatus.NotOurNas;
@@ -129,10 +124,6 @@ public sealed partial class SftpNas(
         }
     }
 
-    // Whether a failure is the NAS's: SSH.NET's own exceptions, the network's, and the InvalidOperationException it
-    // throws for a call on a connection that has just closed.
-    private static bool IsTheNass(Exception e) => e is SshException or SocketException or InvalidOperationException;
-
     // Warnings (OBS-3): handled, and Rewind goes on, but nothing reaches the NAS until someone sees to it.
     [LoggerMessage(Level = LogLevel.Warning, Message = "No answer from the NAS at {Host}, port {Port}")]
     private static partial void LogNoAnswer(ILogger logger, Exception exception, string host, int port);
@@ -140,7 +131,7 @@ public sealed partial class SftpNas(
     [LoggerMessage(Level = LogLevel.Warning, Message = "The machine at {Host} isn't our NAS: its host key's fingerprint is {Shown}, and Nas:HostKeySha256 is {Ours}")]
     private static partial void LogNotOurNas(ILogger logger, Exception exception, string host, string shown, string ours);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The machine at {Host} isn't our NAS: it showed no Ed25519 host key")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The machine at {Host} isn't our NAS: it didn't prove that it has an Ed25519 host key")]
     private static partial void LogNoHostKey(ILogger logger, Exception exception, string host);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The NAS at {Host} didn't let {User} in with the key in {KeyFile}")]
@@ -170,7 +161,7 @@ public sealed partial class SftpNas(
                     .Select(entry => new NasFile(entry.Name, entry.Length))
                     .ToListAsync(cancellationToken);
             }
-            catch (Exception e) when (IsTheNass(e))
+            catch (Exception e) when (e is not OperationCanceledException) // SSH.NET throws more kinds than its own
             {
                 throw new NasException($"The NAS didn't list {folder}.", e);
             }
@@ -184,7 +175,7 @@ public sealed partial class SftpNas(
             {
                 await UploadAsync(bytes, path, cancellationToken);
             }
-            catch (Exception e) when (IsTheNass(e))
+            catch (Exception e) when (e is not OperationCanceledException) // as in ListAsync
             {
                 throw new NasException($"The NAS didn't take {path}.", e);
             }

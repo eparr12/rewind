@@ -16,6 +16,9 @@ internal sealed class TestNas : IAsyncDisposable
     private const string Sshd = "/usr/sbin/sshd";
     private const int PortsToTry = 5;
 
+    // Far longer than a server on this PC takes to log a line.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     private readonly Process _sshd;
 
     private TestNas(Process sshd, NasOptions settings, string files)
@@ -64,13 +67,20 @@ internal sealed class TestNas : IAsyncDisposable
     public async Task<string> LogUpToAsync(string text, CancellationToken cancellationToken)
     {
         var log = new StringBuilder();
-        while (await _sshd.StandardError.ReadLineAsync(cancellationToken) is { } line)
+        try
         {
-            log.AppendLine(line);
-            if (line.Contains(text, StringComparison.Ordinal))
+            while (await _sshd.StandardError.ReadLineAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken) is { } line)
             {
-                return log.ToString();
+                log.AppendLine(line);
+                if (line.Contains(text, StringComparison.Ordinal))
+                {
+                    return log.ToString();
+                }
             }
+        }
+        catch (TimeoutException)
+        {
+            Assert.Fail($"The server never logged \"{text}\", only: {log}");
         }
 
         await _sshd.WaitForExitAsync(cancellationToken);

@@ -16,8 +16,8 @@ public enum NasStatus
     NoAnswer,
 
     /// <summary>
-    /// A machine answered, but not with our NAS's Ed25519 host key, so Rewind didn't sign in. It's another machine, or
-    /// the NAS has been replaced.
+    /// A machine answered, but it didn't prove that it has our NAS's Ed25519 host key, so Rewind didn't sign in. It's
+    /// another machine, or the NAS has been replaced.
     /// </summary>
     NotOurNas,
 

@@ -18,7 +18,7 @@ public sealed class NasOptionsTests
     [InlineData(" ")]
     public void Start_NoHost_IsAllowedAndNotSetUp(string? host)
     {
-        var nas = Start(new() { ["Host"] = host, ["HostKeySha256"] = "", ["Port"] = "0", ["User"] = "" });
+        var nas = SettingsAfterStarting(new() { ["Host"] = host, ["HostKeySha256"] = "", ["Port"] = "0", ["User"] = "" });
 
         Assert.False(nas.IsSetUp);
     }
@@ -26,7 +26,7 @@ public sealed class NasOptionsTests
     [Fact]
     public void Start_HostAndFingerprint_IsSetUpWithTheOtherDefaults()
     {
-        var nas = Start(new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint });
+        var nas = SettingsAfterStarting(new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint });
 
         Assert.True(nas.IsSetUp);
         Assert.Equal((22, "rewind-upload"), (nas.Port, nas.User));
@@ -35,7 +35,7 @@ public sealed class NasOptionsTests
     [Fact]
     public void Start_EverySetting_IsRead()
     {
-        var nas = Start(new() { ["Host"] = "nas.example", ["HostKeySha256"] = Fingerprint, ["Port"] = "65535", ["User"] = "someone" });
+        var nas = SettingsAfterStarting(new() { ["Host"] = "nas.example", ["HostKeySha256"] = Fingerprint, ["Port"] = "65535", ["User"] = "someone" });
 
         Assert.Equal(("nas.example", Fingerprint, 65535, "someone"), (nas.Host, nas.HostKeySha256, nas.Port, nas.User));
     }
@@ -70,18 +70,29 @@ public sealed class NasOptionsTests
             new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint, ["User"] = user },
             "Nas:User must be the NAS's account for Rewind, such as rewind-upload.");
 
-    private static void AssertRefused(Dictionary<string, string?> section, string message) =>
-        Assert.Equal(message, Assert.Throws<OptionsValidationException>(() => Start(section)).Message);
-
-    // The host runs the same check before anything else starts.
-    private static NasOptions Start(Dictionary<string, string?> section)
+    private static NasOptions SettingsAfterStarting(Dictionary<string, string?> section)
     {
-        var settings = section.ToDictionary(setting => $"{NasOptions.SectionName}:{setting.Key}", setting => setting.Value);
+        using var provider = RewindWith(section);
+        provider.GetRequiredService<IStartupValidator>().Validate();
+        return provider.GetRequiredService<IOptions<NasOptions>>().Value;
+    }
+
+    private static void AssertRefused(Dictionary<string, string?> section, string message)
+    {
+        using var provider = RewindWith(section);
+
+        // The host calls this before it starts anything.
+        var refusal = Assert.Throws<OptionsValidationException>(provider.GetRequiredService<IStartupValidator>().Validate);
+
+        Assert.Equal(message, refusal.Message);
+    }
+
+    private static ServiceProvider RewindWith(Dictionary<string, string?> section)
+    {
+        var settings = section.ToDictionary(setting => $"Nas:{setting.Key}", setting => setting.Value);
         settings[$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath(); // a full path on Linux too
         var services = new ServiceCollection();
         services.AddRewindCore(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IStartupValidator>().Validate();
-        return provider.GetRequiredService<IOptions<NasOptions>>().Value;
+        return services.BuildServiceProvider();
     }
 }

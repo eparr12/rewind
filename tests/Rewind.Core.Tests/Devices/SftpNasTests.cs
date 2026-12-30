@@ -13,9 +13,12 @@ public sealed class SftpNasTests : IDisposable
     private const string NotOurs = "NotOurNas/NotOurNas/NotOurNas/NotOurNas/Not";
 
     // SSH.NET waits on the real clock, so these waits are real too. ShortWait is long enough for a server on this PC to
-    // answer in, and TooLong is less than the 5 seconds a wait would last if a test's own limit never reached it.
-    private static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan TooLong = TimeSpan.FromSeconds(4);
+    // answer in. TooLong is less than two of them in a row, and less than the 5 seconds a wait lasts without a test's limit.
+    private static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan TooLong = 1.9 * ShortWait;
+
+    // The most one piece of a file takes on its way: 32 KB, and what SSH puts around it.
+    private const long OnePiece = 33 * 1024;
 
     private readonly RewindPaths _paths = new() { Root = Path.Combine(Path.GetTempPath(), $"rewind-test-{Guid.NewGuid():N}") };
     private readonly ListLogger<SftpNas> _log = new();
@@ -53,19 +56,21 @@ public sealed class SftpNasTests : IDisposable
 
     // SEC-4: the register's key is never offered to a machine that isn't our NAS. The server's own log names the account
     // for every sign-in, even one that's refused. OBS-3: ours has the fingerprint to compare when the NAS is replaced.
+    // The setting here is the right letters in the wrong case, which base64 tells apart.
     [Fact]
     public async Task ConnectAsync_AnotherFingerprint_AnswersSoAndWarnsWithoutSigningIn()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
         var shown = nas.Settings.HostKeySha256;
-        nas.Settings.HostKeySha256 = NotOurs;
+        var ours = string.Concat(shown.Select(c => char.IsAsciiLetterUpper(c) ? char.ToLowerInvariant(c) : char.ToUpperInvariant(c)));
+        nas.Settings.HostKeySha256 = ours;
 
         var answer = await NasAt(nas.Settings).ConnectAsync(ct);
 
         Assert.Equal(new(NasStatus.NotOurNas), answer);
-        Assert.DoesNotContain(nas.Settings.User, await nas.LogUpToAsync("Connection closed by", ct), StringComparison.Ordinal);
-        Assert.Contains($"{shown}, and Nas:HostKeySha256 is {NotOurs}", OneWarning(), StringComparison.Ordinal);
+        Assert.DoesNotContain(nas.Settings.User, await nas.LogUpToAsync("127.0.0.1 port", ct), StringComparison.Ordinal);
+        Assert.Contains($"{shown}, and Nas:HostKeySha256 is {ours}", OneWarning(), StringComparison.Ordinal);
     }
 
     // SEC-4: our NAS has an RSA key too, but the setting is its Ed25519 key's, so even the RSA key's own fingerprint
@@ -79,7 +84,7 @@ public sealed class SftpNasTests : IDisposable
         var answer = await NasAt(nas.Settings).ConnectAsync(ct);
 
         Assert.Equal(new(NasStatus.NotOurNas), answer);
-        Assert.Contains("showed no Ed25519 host key", OneWarning(), StringComparison.Ordinal);
+        Assert.Contains("didn't prove that it has an Ed25519 host key", OneWarning(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -151,10 +156,27 @@ public sealed class SftpNasTests : IDisposable
         Assert.Contains("No answer", OneWarning(), StringComparison.Ordinal);
     }
 
-    // The register's key is there, so only the missing host stops this. To .NET an empty name is this PC, so a connection
-    // that was tried all the same would get no answer, and a warning.
+    // GEN-7: something that calls itself an SSH server breaks off partway through its first message, which SSH.NET throws an
+    // ArgumentOutOfRangeException for.
     [Fact]
-    public async Task ConnectAsync_NoHost_AnswersNotSetUpAndTriesNothing()
+    public async Task ConnectAsync_AnswerThatMakesNoSense_AnswersNoAnswerAndWarnsOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var listener = Listen();
+        PutKey(NewKey());
+
+        var connecting = NasAt(SettingsFor(listener), ShortWait).ConnectAsync(ct);
+        using var rewind = await listener.AcceptTcpClientAsync(ct);
+        await rewind.GetStream().WriteAsync("SSH-2.0-Nonsense\r\n\0\0\0\x0c\x04\x14_nonsense"u8.ToArray(), ct);
+
+        Assert.Equal(new(NasStatus.NoAnswer), await connecting);
+        Assert.Contains("No answer", OneWarning(), StringComparison.Ordinal);
+    }
+
+    // The register's key is there, so only the missing host stops this. To .NET an empty name is this PC, so a connection
+    // that was opened all the same would get some other answer, and a warning.
+    [Fact]
+    public async Task ConnectAsync_NotSetUp_OpensNoConnection()
     {
         PutKey(NewKey());
 
@@ -212,9 +234,9 @@ public sealed class SftpNasTests : IDisposable
         await connecting.WaitAsync(TooLong, ct);
     }
 
-    // The same for a call on the connection, whose rename is synchronous.
+    // The same for the calls on the connection.
     [Fact]
-    public async Task PutAsync_FromTheScreensThread_NeverComesBackToIt()
+    public async Task PutAndListAsync_FromTheScreensThread_NeverComeBackToIt()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
@@ -222,8 +244,26 @@ public sealed class SftpNasTests : IDisposable
         var file = await WriteFileAsync(100, ct);
 
         var putting = new RendererThread().Start(() => connection.PutAsync(file, "backups/tonight.db", ct));
-
         await putting.WaitAsync(TooLong, ct);
+        var listing = new RendererThread().Start(() => connection.ListFilesAsync("backups", ct));
+        await listing.WaitAsync(TooLong, ct);
+    }
+
+    // SSH.NET gives a silent NAS a second to say goodbye, and the screens' thread would stop for it.
+    [Fact]
+    public async Task DisposeAsync_SilentNas_HandsBackBeforeItsDone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        using var cable = new NasCable(nas.Settings);
+        var connection = await ConnectAsync(nas.Settings, ct);
+        cable.Pull();
+
+        var disposing = connection.DisposeAsync().AsTask();
+        var handedBack = !disposing.IsCompleted;
+        await disposing.WaitAsync(TooLong, ct);
+
+        Assert.True(handedBack);
     }
 
     // ADR-0013: whole, over a longer one, though an earlier put was cut short and left a longer .partial still. The file is
@@ -324,8 +364,8 @@ public sealed class SftpNasTests : IDisposable
         await Assert.ThrowsAsync<NasException>(() => connection.ListFilesAsync("backups", ct).WaitAsync(TooLong, ct));
     }
 
-    // SSH.NET's own limit doesn't reach a send that waits for room in the network's buffers. So Rewind never has more than
-    // one piece on its way, which fits in the smallest one it meets: a socket's on Windows, at 64 KB.
+    // SSH.NET's own limit doesn't reach a send that waits for room in the network's buffers, and a socket's on Windows holds
+    // 64 KB. So Rewind never has more than one piece on its way. A silent NAS is waited for once, not once for each step.
     [Fact]
     public async Task PutAsync_NasGoesSilentPartway_ThrowsOnceTheLimitIsUpHavingSentOnePiece()
     {
@@ -337,7 +377,7 @@ public sealed class SftpNasTests : IDisposable
 
         await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "backups/tonight.db", ct).WaitAsync(TooLong, ct));
 
-        Assert.InRange(cable.Lost, 1, 64 * 1024);
+        Assert.InRange(cable.Lost, 1, OnePiece);
     }
 
     [Fact]
