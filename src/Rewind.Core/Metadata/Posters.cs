@@ -36,13 +36,19 @@ public sealed partial class Posters(IOptions<RewindPaths> options, ILogger<Poste
     }
 
     /// <summary>
+    /// Whether a movie's poster is saved at one size. False too when Windows won't say, such as when
+    /// the data folder's permissions are wrong.
+    /// </summary>
+    public bool Has(int tmdbId, PosterSize size) => File.Exists(PathFor(tmdbId, size));
+
+    /// <summary>
     /// Reads a movie's saved poster at one size. Returns null when there's none, or when it can't
     /// be read, such as when the data folder's permissions are wrong, so the screen shows the movie
     /// without its poster (GEN-7).
     /// </summary>
     public async Task<byte[]?> ReadAsync(int tmdbId, PosterSize size, CancellationToken cancellationToken)
     {
-        var path = Path.Combine(FolderFor(size), FileNameFor(tmdbId));
+        var path = PathFor(tmdbId, size);
         try
         {
             return await File.ReadAllBytesAsync(path, cancellationToken);
@@ -57,6 +63,8 @@ public sealed partial class Posters(IOptions<RewindPaths> options, ILogger<Poste
             return null;
         }
     }
+
+    private string PathFor(int tmdbId, PosterSize size) => Path.Combine(FolderFor(size), FileNameFor(tmdbId));
 
     private string FolderFor(PosterSize size) => size switch
     {

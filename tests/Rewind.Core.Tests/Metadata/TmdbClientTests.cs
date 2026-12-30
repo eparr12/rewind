@@ -258,6 +258,33 @@ public sealed class TmdbClientTests : IDisposable
         Assert.DoesNotContain(log.Entries, entry => entry.Message.Contains(Token, StringComparison.Ordinal));
     }
 
+    // OBS-4: each line says what happened, and leaves what comes of it to the caller. Only intake has a clerk to ask to
+    // try again: a refresh runs with nobody waiting (ADR-0018).
+    [Fact]
+    public async Task GetMovieAsync_AnswersItCantUse_LogsOnlyWhatHappened()
+    {
+        var log = new ListLogger<TmdbClient>();
+        var client = Client(logger: log);
+        _tmdb.AnswerStatus(FakeTmdb.MovieFor(1), HttpStatusCode.ServiceUnavailable);
+        _tmdb.AnswerHtml(FakeTmdb.MovieFor(2));
+        _tmdb.Throw(FakeTmdb.MovieFor(3), new HttpRequestException("No such host is known."));
+        _tmdb.AnswerJson(FakeTmdb.MovieFor(4), TmdbJson.Movie(title: ""));
+
+        for (var tmdbId = 1; tmdbId <= 4; tmdbId++)
+        {
+            await client.GetMovieAsync(tmdbId, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(
+            [
+                (LogLevel.Warning, "TMDB answered 503"),
+                (LogLevel.Warning, "TMDB's answer was text/html, not JSON in UTF-8, so it's left unread"),
+                (LogLevel.Warning, "TMDB didn't answer, or its answer was too big or wasn't TMDB's JSON"),
+                (LogLevel.Warning, "TMDB's answer for movie 4 has no title, so it's left unused"),
+            ],
+            log.Entries.Select(entry => (entry.Level, entry.Message)));
+    }
+
     // The Build Plan 2.3 check, as far as TMDB's side goes.
     [Fact]
     public async Task GetMovieAsync_Halloween_TakesRatingDirectorAndTopFiveCast()

@@ -110,12 +110,14 @@ public static class RewindCoreServices
     /// <summary>
     /// Adds intake: TMDB's and UPCitemdb's settings and clients, and the services the Intake
     /// screen finds titles and movies with, which also need the database and the posters that
-    /// <see cref="AddRewindCore"/> adds. TMDB's token is a secret, so the host reads it from
-    /// somewhere outside the repo (SEC-1). UPCitemdb's free plan needs none.
+    /// <see cref="AddRewindCore"/> adds. The TMDB refresh, which needs the same, comes with it.
+    /// TMDB's token is a secret, so the host reads it from somewhere outside the repo (SEC-1).
+    /// UPCitemdb's free plan needs none.
     /// </summary>
     public static IServiceCollection AddRewindIntake(this IServiceCollection services, IConfiguration configuration)
     {
-        // A missing token is allowed: only intake needs TMDB, and it says so (GEN-7).
+        // A missing token is allowed: only intake and the TMDB refresh need TMDB (GEN-7). Intake says
+        // so, and a refresh stops at once.
         services.AddOptions<TmdbOptions>()
             .Bind(configuration.GetSection(TmdbOptions.SectionName))
             .Validate(tmdb => TmdbOptions.IsWellFormed(tmdb.AccessToken), "Tmdb:AccessToken must be TMDB's API Read Access Token alone, with no spaces, line breaks or \"Bearer\" in front.")
@@ -141,6 +143,9 @@ public static class RewindCoreServices
         // factory can renew its connections between them.
         services.AddTransient<IMovieIntake, MovieIntake>();
         services.AddTransient<IBarcodeTitles, BarcodeTitles>();
+
+        // Transient for the same reason, so whatever runs refreshes asks for a new one each time.
+        services.AddTransient<TmdbRefresh>();
         return services;
     }
 }
