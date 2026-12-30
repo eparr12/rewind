@@ -47,6 +47,7 @@ public sealed class NasOptionsTests
     [InlineData("SHA256:" + Fingerprint)] // as ssh-keygen shows it
     [InlineData(Fingerprint + "=")] // padded, as base64 usually is
     [InlineData("MadeUp+For/A+Test/And+Not/Any+Real/NAS+012")] // a character short
+    [InlineData(Fingerprint + "4")] // and one over
     [InlineData("MadeUp-For/A+Test/And+Not/Any+Real/NAS+0123")]
     [InlineData("MadeUp\u00e9For/A+Test/And+Not/Any+Real/NAS+0123")] // a letter, but not one base64 has
     public void Start_NotAFingerprint_IsRefused(string? fingerprint) =>

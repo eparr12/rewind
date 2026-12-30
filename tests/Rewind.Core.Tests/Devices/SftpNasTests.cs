@@ -156,7 +156,7 @@ public sealed class SftpNasTests : IDisposable
         Assert.Contains("No answer", OneWarning(), StringComparison.Ordinal);
     }
 
-    // GEN-7: something that calls itself an SSH server breaks off partway through its first message, which SSH.NET throws an
+    // GEN-7: something that calls itself an SSH server sends a first message that ends too soon, which SSH.NET throws an
     // ArgumentOutOfRangeException for.
     [Fact]
     public async Task ConnectAsync_AnswerThatMakesNoSense_AnswersNoAnswerAndWarnsOnce()
@@ -166,8 +166,8 @@ public sealed class SftpNasTests : IDisposable
         PutKey(NewKey());
 
         var connecting = NasAt(SettingsFor(listener), ShortWait).ConnectAsync(ct);
-        using var rewind = await listener.AcceptTcpClientAsync(ct);
-        await rewind.GetStream().WriteAsync("SSH-2.0-Nonsense\r\n\0\0\0\x0c\x04\x14_nonsense"u8.ToArray(), ct);
+        using var rewind = await TakeTheCallAsync(listener, ct);
+        await rewind.GetStream().WriteAsync("SSH-2.0-Nonsense\r\n\0\0\0\u000c\u0004\u00141234560000"u8.ToArray(), ct);
 
         Assert.Equal(new(NasStatus.NoAnswer), await connecting);
         Assert.Contains("No answer", OneWarning(), StringComparison.Ordinal);
@@ -186,6 +186,18 @@ public sealed class SftpNasTests : IDisposable
         Assert.Empty(_log.Entries);
     }
 
+    // There's no key file, so a call that started all the same would warn about that.
+    [Fact]
+    public async Task ConnectAsync_CancelledBeforeItStarts_ThrowsAndLogsNothing()
+    {
+        using var listener = Listen();
+        var nas = NasAt(SettingsFor(listener), ShortWait);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => nas.ConnectAsync(new CancellationToken(canceled: true)));
+
+        Assert.Empty(_log.Entries);
+    }
+
     [Fact]
     public async Task ConnectAsync_CancelledWhileItWaits_ThrowsAtOnce()
     {
@@ -195,7 +207,7 @@ public sealed class SftpNasTests : IDisposable
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         var connecting = NasAt(SettingsFor(listener)).ConnectAsync(cancel.Token);
-        using var rewind = await listener.AcceptTcpClientAsync(ct);
+        using var rewind = await TakeTheCallAsync(listener, ct);
         await cancel.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connecting.WaitAsync(TooLong, ct));
@@ -212,7 +224,7 @@ public sealed class SftpNasTests : IDisposable
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         var connecting = NasAt(SettingsFor(listener), ShortWait).ConnectAsync(cancel.Token);
-        using var rewind = await listener.AcceptTcpClientAsync(ct);
+        using var rewind = await TakeTheCallAsync(listener, ct);
         await rewind.GetStream().WriteAsync("SSH-2.0-Silent\r\n"u8.ToArray(), ct);
         await ReadPastTheFirstLineAsync(rewind.GetStream(), ct);
         await cancel.CancelAsync();
@@ -364,6 +376,23 @@ public sealed class SftpNasTests : IDisposable
         await Assert.ThrowsAsync<NasException>(() => connection.ListFilesAsync("backups", ct).WaitAsync(TooLong, ct));
     }
 
+    [Fact]
+    public async Task ListFilesAsync_CancelledWhileItWaits_ThrowsAtOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        using var cable = new NasCable(nas.Settings);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cable.Pull();
+
+        var listing = connection.ListFilesAsync("backups", cancel.Token);
+        await cable.Pulled.WaitAsync(TooLong, ct);
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listing.WaitAsync(TooLong, ct));
+    }
+
     // SSH.NET's own limit doesn't reach a send that waits for room in the network's buffers, and a socket's on Windows holds
     // 64 KB. So Rewind never has more than one piece on its way. A silent NAS is waited for once, not once for each step.
     [Fact]
@@ -375,8 +404,10 @@ public sealed class SftpNasTests : IDisposable
         await using var connection = await ConnectAsync(nas.Settings, ct, ShortWait);
         var file = await WriteFileAsync(4_000_000, ct);
 
-        await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "backups/tonight.db", ct).WaitAsync(TooLong, ct));
+        var putting = connection.PutAsync(file, "backups/tonight.db", ct);
+        await cable.Pulled.WaitAsync(TooLong, ct);
 
+        await Assert.ThrowsAsync<NasException>(() => putting.WaitAsync(TooLong, ct));
         Assert.InRange(cable.Lost, 1, OnePiece);
     }
 
@@ -455,6 +486,10 @@ public sealed class SftpNasTests : IDisposable
         listener.Start();
         return listener;
     }
+
+    // A limit, so a Rewind that never calls fails the test instead of holding it up for good.
+    private static Task<TcpClient> TakeTheCallAsync(TcpListener listener, CancellationToken cancellationToken) =>
+        listener.AcceptTcpClientAsync(cancellationToken).AsTask().WaitAsync(TooLong, cancellationToken);
 
     private static NasOptions SettingsFor(TcpListener listener) => new()
     {

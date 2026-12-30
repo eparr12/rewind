@@ -44,6 +44,10 @@ internal sealed class NasCable : IDisposable
     {
         using var rewind = await _rewindsEnd.AcceptTcpClientAsync();
         await _nassEnd.ConnectAsync(IPAddress.Loopback, nasPort);
+
+        // A piece of a file goes through in two writes, and Linux would hold each second one back for 40 ms.
+        rewind.NoDelay = true;
+        _nassEnd.NoDelay = true;
         await Task.WhenAny(
             PassAsync(rewind.GetStream(), _nassEnd.GetStream(), fromRewind: true),
             PassAsync(_nassEnd.GetStream(), rewind.GetStream(), fromRewind: false));
