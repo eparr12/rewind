@@ -492,6 +492,102 @@ public sealed class CloseOutRegisterTests
             Assert.Single(logs.CloseOut.Entries, entry => entry.Level == LogLevel.Information).Message);
     }
 
+    // ADR-0018: whatever comes after a Close Out hears of each one, once it's all done. By then the oldest backup is
+    // gone, which is the last step, and the Close Out has its line in the log.
+    [Fact]
+    public async Task RunAsync_Twice_RaisesClosedOutAtTheEndOfEach()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs);
+        var heard = new List<((int Count, bool HasTonights, bool HasTheOldest) Kept, int Lines)>();
+        closeOut.ClosedOut += () => heard.Add((KeptOnTheRegister(rewind, oldest), logs.CloseOut.Entries.Count));
+
+        await closeOut.RunAsync(ct);
+        await closeOut.RunAsync(ct);
+
+        Assert.Equal([((Backups.Kept, true, false), 1), ((Backups.Kept, true, false), 2)], heard);
+    }
+
+    // Whatever its steps came to: here no backup is made, since a file stands where the backups folder goes.
+    [Fact]
+    public async Task RunAsync_BackupFails_StillRaisesClosedOut()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await File.WriteAllTextAsync(rewind.Paths.Backups, "", ct);
+        using var closeOut = CloseOutFor(rewind);
+        var heard = 0;
+        closeOut.ClosedOut += () => heard++;
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((null, 1), (report.Backup, heard));
+    }
+
+    // The night is still open, so there's no Close Out to hear of: its save failed, as on a disk that's gone, or the
+    // clerk left just before it.
+    [Theory]
+    [InlineData("fails")]
+    [InlineData("is cancelled")]
+    public async Task RunAsync_NightStaysOpen_RaisesNothing(string closing)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
+        using var leaving = new CancellationTokenSource();
+        using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new BeforeEachSave(_ =>
+            closing == "fails" ? throw new IOException("The disk is gone.") : leaving.CancelAsync())));
+        var heard = 0;
+        closeOut.ClosedOut += () => heard++;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => closeOut.RunAsync(leaving.Token));
+
+        Assert.Equal(0, heard);
+    }
+
+    // Close Out is done, so a listener that throws can't keep its report from the checklist, or the news from the
+    // listener after it.
+    [Fact]
+    public async Task RunAsync_ListenerThrows_StillReportsAndTellsTheRest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        using var closeOut = CloseOutFor(rewind);
+        var heardAfter = 0;
+        closeOut.ClosedOut += () => throw new InvalidOperationException("A listener's bug.");
+        closeOut.ClosedOut += () => heardAfter++;
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((Tonight, 1), (report.Backup, heardAfter));
+    }
+
+    // OBS-3: a listener with a bug needs looking at, so it's an error, with what it threw (OBS-4).
+    [Fact]
+    public async Task RunAsync_ListenerThrows_LogsAnError()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs);
+        var bug = new InvalidOperationException("A listener's bug.");
+        closeOut.ClosedOut += () => throw bug;
+
+        await closeOut.RunAsync(ct);
+
+        Assert.Equal(
+            [(LogLevel.Error, "A listener threw on hearing that the register was closed out; Close Out is done all the same", (Exception?)bug)],
+            logs.CloseOut.Entries.Where(entry => entry.Level >= LogLevel.Warning));
+    }
+
     // The Close Out for the test's root folder, over the real business days, backups, phone catalog and copy, given the
     // test's clock and drives (TEST-4, TEST-5), or a stand-in wrapping those drives. The test's contexts stand in for
     // the database's when it gives some, and its own logger for Close Out's lines.

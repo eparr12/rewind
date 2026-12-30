@@ -7,15 +7,16 @@ namespace Rewind.Core.CloseOut;
 /// <summary>
 /// Closes out the register (Build Plan 3.5). Only closing the night can fail a Close Out, and each step after it is
 /// tried and reported, whatever the one before came to (ADR-0013). The steps are the business days', the backups', the
-/// phone catalog's and the backup drive's own calls, so this holds only their order, the guard around each one, and
-/// the rule that one Close Out runs at a time. It's a singleton, so that rule covers the whole register.
+/// phone catalog's and the backup drive's own calls, so this holds only their order, the guard around each one, the
+/// rule that one Close Out runs at a time, and the word that one is done. It's a singleton, so that rule covers the
+/// whole register, and a listener hears of every Close Out.
 /// </summary>
 public sealed partial class CloseOutRegister(
     IBusinessDays days,
     Backups backups,
     PhoneCatalog catalog,
     BackupDrive drive,
-    ILogger<CloseOutRegister> logger) : ICloseOutRegister, IDisposable
+    ILogger<CloseOutRegister> logger) : ICloseOutRegister, ICloseOutEvents, IDisposable
 {
     // What the Close Out's log line says for a step that wasn't done, and for a catalog that was (GEN-4).
     private const string NotSaved = "not saved";
@@ -25,6 +26,9 @@ public sealed partial class CloseOutRegister(
 
     // Two Close Outs at once would both find the night open, and race for one backup's name.
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
+
+    /// <inheritdoc />
+    public event Action? ClosedOut;
 
     /// <inheritdoc />
     public async Task<CloseOutReport> RunAsync(CancellationToken cancellationToken)
@@ -56,6 +60,7 @@ public sealed partial class CloseOutRegister(
 
         var report = new CloseOutReport(night, backup, catalogMovies, copy);
         LogWhatItCameTo(report);
+        RaiseClosedOut();
         return report;
     }
 
@@ -90,6 +95,23 @@ public sealed partial class CloseOutRegister(
         }
     }
 
+    // Each listener on its own, as Backups does. Close Out is done by now, and a done outcome stays done (NET-7's
+    // reasoning), so a listener that throws can't keep the report from the checklist.
+    private void RaiseClosedOut()
+    {
+        foreach (var listener in Delegate.EnumerateInvocationList(ClosedOut))
+        {
+            try
+            {
+                listener();
+            }
+            catch (Exception e) // GEN-7: Close Out is done, whatever a listener does with the news
+            {
+                LogListenerFailed(logger, e);
+            }
+        }
+    }
+
     // Information (OBS-3): a Close Out is a key event, and this is what it came to. A step that wasn't done has its
     // warning above, from the step itself or from TryAsync.
     [LoggerMessage(Level = LogLevel.Information, Message = "Closed out the register: night {Night}, backup {Backup}, phone catalog {Catalog}, copy to the backup drive {Copy}")]
@@ -107,4 +129,8 @@ public sealed partial class CloseOutRegister(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Close Out couldn't delete the backups past the newest {Kept}; the next Close Out tries again")]
     private static partial void LogKeepNewestFailed(ILogger logger, Exception exception, int kept);
+
+    // Error (OBS-3): a listener with a bug needs looking at, though Close Out is done.
+    [LoggerMessage(Level = LogLevel.Error, Message = "A listener threw on hearing that the register was closed out; Close Out is done all the same")]
+    private static partial void LogListenerFailed(ILogger logger, Exception exception);
 }

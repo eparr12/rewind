@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Threading.Channels;
 
 namespace Rewind.Core.Tests;
 
@@ -12,6 +13,7 @@ internal class FakeWebApi : HttpMessageHandler
 {
     private readonly Dictionary<string, Func<Task<HttpResponseMessage>>> _answers = new(StringComparer.Ordinal);
     private readonly List<SentRequest> _requests = [];
+    private readonly Channel<SentRequest> _sent = Channel.CreateUnbounded<SentRequest>();
 
     /// <summary>Every request so far, oldest first.</summary>
     public IReadOnlyList<SentRequest> Requests
@@ -24,6 +26,9 @@ internal class FakeWebApi : HttpMessageHandler
             }
         }
     }
+
+    /// <summary>Waits for the next request, such as one a background service makes in its own time.</summary>
+    public ValueTask<SentRequest> NextRequestAsync(CancellationToken cancellationToken) => _sent.Reader.ReadAsync(cancellationToken);
 
     public void AnswerJson(string pathAndQuery, string json, HttpStatusCode status = HttpStatusCode.OK) =>
         Answer(pathAndQuery, () => Json(json, status));
@@ -85,16 +90,19 @@ internal class FakeWebApi : HttpMessageHandler
         // HttpClient always gives the request its URI before a handler sees it.
         var uri = request.RequestUri!;
         var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase);
+        var sent = new SentRequest(uri, headers);
         lock (_requests)
         {
-            _requests.Add(new SentRequest(uri, headers));
+            _requests.Add(sent);
         }
+
+        _sent.Writer.TryWrite(sent);
 
         // A real handler answers from the network's own threads and never comes back to the caller's
         // context, so an answer the test gives later reaches HttpClient at once, wherever the caller is
-        // waiting.
+        // waiting. It also stops waiting for one as soon as the caller cancels.
         return _answers.TryGetValue(uri.PathAndQuery, out var answer)
-            ? await answer().ConfigureAwait(false)
+            ? await answer().WaitAsync(cancellationToken).ConfigureAwait(false)
             : new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 

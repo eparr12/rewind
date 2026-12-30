@@ -70,7 +70,7 @@ With the log at Debug (see [Logs](#logs)), each lookup has a line with the barco
 
 ### TMDB
 
-Intake finds each movie on [TMDB](https://www.themoviedb.org/), using TMDB's **API Read Access Token**: the long one on the API page of the TMDB account's settings, not the 32-character API Key. The token is a secret, so it never goes in Git or in `appsettings.json` (SEC-1). Rewind starts without it, and Intake then says it can't reach TMDB.
+Intake finds each movie on [TMDB](https://www.themoviedb.org/), and the TMDB refresh fetches it again later. Both need TMDB's **API Read Access Token**: the long one on the API page of the TMDB account's settings, not the 32-character API Key. The token is a secret, so it never goes in Git or in `appsettings.json` (SEC-1). Rewind starts without it: Intake then says it can't reach TMDB, and the refresh waits until it's there.
 
 - **On a development PC,** keep it in dotnet user-secrets, which Debug builds read:
 
@@ -89,6 +89,10 @@ Every build reads `keys\secrets.json` under its own root. So a Debug build on `C
 Rewind reads the token once, as it starts, so restart it after setting or changing the token. It won't start with a `secrets.json` that isn't valid JSON, or with a token that has a space in it, such as `Bearer` pasted in front: a message box says why. When TMDB refuses the token, Intake says the token isn't set up, and the log says TMDB refused it.
 
 Rewind saves each movie's poster in `C:\Rewind\data`, named for the movie's TMDB ID: `posters\948.jpg` at 342 pixels wide for the register's screens, and `thumbs\948.jpg` at 154 for Ask the Clerk's list and for the phone catalog, whose format [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out. Posters aren't in Git (GIT-6) or in the backups, which hold only the database.
+
+The TMDB refresh keeps every movie's details and poster up to date, because TMDB's terms let Rewind keep nothing of theirs for more than six months ([ADR-0018](docs/adr/0018-a-refresh-fetches-all-of-a-movie-or-changes-none-of-it.md)). It runs by itself in the background, a minute after Rewind starts and once after each Close Out. Each run takes the movies whose details are more than five months old, and any with a poster file missing, and fetches everything TMDB has for them again, one movie at a time. It never touches a movie entered by hand, or anything the family entered, such as the watch log, the cases and the shelves. Where TMDB has nothing any more, the movie keeps what it has. With no internet or no token, the movies wait for the next run.
+
+To try it in a Debug build, shut Rewind down and delete one movie's two poster files from the test folder, such as `C:\RewindDev\data\posters\948.jpg` and `C:\RewindDev\data\thumbs\948.jpg`. Start Rewind again, and a little over a minute later both files are back, and the log has a line for the run (see [Logs](#logs)).
 
 ## Checkout
 
@@ -155,7 +159,7 @@ Last, watch a movie twice. At Checkout (F1), scan `MEM-001` and `RV-00043`, type
 
 ## Close Out
 
-At closing, the clerk presses **Close Out Register** on the Store Manager screen (F5), then Enter for OK. Rewind closes the movie night, backs up the database, writes the phone catalog to the outbox and copies the backups to the backup drive, then shows a checklist of what that came to ([ADR-0013](docs/adr/0013-close-out-needs-no-open-night-and-its-files-are-its-record.md)). It asks first, since a Close Out by mistake ends the night early, and the next member card opens another, where each member draws a late-fee card again. While it runs, the screen says **Closing out the register...** and its buttons are off, Shut Down included, so nobody shuts Rewind down before the backup is made. Close Out doesn't shut Rewind down: Shut Down is the next button.
+At closing, the clerk presses **Close Out Register** on the Store Manager screen (F5), then Enter for OK. Rewind closes the movie night, backs up the database, writes the phone catalog to the outbox and copies the backups to the backup drive, then shows a checklist of what that came to ([ADR-0013](docs/adr/0013-close-out-needs-no-open-night-and-its-files-are-its-record.md)). It asks first, since a Close Out by mistake ends the night early, and the next member card opens another, where each member draws a late-fee card again. While it runs, the screen says **Closing out the register...** and its buttons are off, Shut Down included, so nobody shuts Rewind down before the backup is made. Close Out doesn't shut Rewind down: Shut Down is the next button. The [TMDB refresh](#tmdb) starts in the background once Close Out is done. It has no line on the checklist, and it's fine to press Shut Down while it runs: Rewind closes at once, and the next start does the rest.
 
 The checklist has a line for each step, in order:
 
@@ -255,7 +259,7 @@ Rewind is laid out for 1024 × 768 (UI-8). On a bigger monitor, set the zoom in 
 
 ## Logs
 
-Rewind writes one log file a day to `C:\Rewind\logs`, such as `rewind-20261023.log`, and deletes each one 30 days later (OBS-2). It logs at Information: starts, Shut Downs, each screen the clerk opens, devices coming and going, each Close Out with what each step came to, and every error with its details. A Close Out step that didn't work has a warning that says why.
+Rewind writes one log file a day to `C:\Rewind\logs`, such as `rewind-20261023.log`, and deletes each one 30 days later (OBS-2). It logs at Information: starts, Shut Downs, each screen the clerk opens, devices coming and going, each Close Out with what each step came to, and every error with its details. A Close Out step that didn't work has a warning that says why. Each TMDB refresh that finds movies due leaves a line, such as "The TMDB refresh ended: movies due 4, refreshed 3", and when it refreshed fewer than were due, a warning or an error above that line says why.
 
 To troubleshoot, set the level to Debug in `appsettings.json`, which on the register sits next to `Rewind.Register.exe`. Debug adds detail such as every scan, how long each sound took to start, and every time the output to the speakers fails. Set it back to Information afterwards: the next release's `appsettings.json` replaces the register's anyway.
 
@@ -378,3 +382,5 @@ To go back to a backup:
 4. Start Rewind. If the backup is from an older release, Rewind backs it up again and migrates it.
 
 Anything entered after the backup was made isn't in it, but the moved files still have it. An older release may not work with a database that a newer one has migrated, so going back a release also means restoring the backup made just before that migration.
+
+Backups don't hold the movies' posters. On a new PC they download again by themselves, from a minute after Rewind starts, once it has TMDB's token and the internet (see [TMDB](#tmdb)).

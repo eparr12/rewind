@@ -58,7 +58,12 @@ internal sealed class TempRewind : IAsyncDisposable
     public Backups Backups => new(Options.Create(Paths), Time, NullLogger<Backups>.Instance);
 
     /// <summary>Starts Rewind.Core the way Program.cs does, so DatabaseStartup runs.</summary>
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartAsync(CancellationToken cancellationToken) => StartAsync(_ => { }, cancellationToken);
+
+    /// <summary>
+    /// Starts Rewind.Core and then the rest of what a test needs from Program.cs, such as intake, with the fakes for it.
+    /// </summary>
+    public async Task<IHost> StartAsync(Action<HostApplicationBuilder> addTheRest, CancellationToken cancellationToken)
     {
         var builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -69,10 +74,12 @@ internal sealed class TempRewind : IAsyncDisposable
         builder.Services.AddSingleton<TimeProvider>(Time);
         builder.Services.AddSingleton(Random);
         builder.Services.AddSingleton<IDrives>(Drives);
+        addTheRest(builder);
 
         var host = builder.Build();
         _hosts.Add(host);
         await host.StartAsync(cancellationToken);
+        return host;
     }
 
     /// <summary>The database factory that the Rewind.Core StartAsync started hands to services (DATA-6).</summary>
