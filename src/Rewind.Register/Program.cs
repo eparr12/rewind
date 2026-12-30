@@ -126,7 +126,8 @@ internal static class Program
     // SEC-1: secrets never sit in the repo, or next to Rewind.Register.exe, where each release's
     // files replace the last one's. The register keeps them in keys\secrets.json under Paths:Root,
     // and a Debug build on a development PC also reads dotnet user-secrets, which win. Either may
-    // be missing: without TMDB's token, Rewind runs and intake says it can't reach TMDB (GEN-7).
+    // be missing: without TMDB's token, Rewind runs, intake says it can't reach TMDB, and the TMDB
+    // refresh leaves its movies due until there is one (GEN-7).
     private static void AddSecrets(ConfigurationManager configuration)
     {
         var paths = configuration.GetSection(RewindPaths.SectionName).Get<RewindPaths>() ?? new RewindPaths();

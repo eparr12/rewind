@@ -18,4 +18,19 @@ public sealed class FakeWebApiTests
 
         Assert.IsType<HttpRequestException>(sending.Exception?.InnerException);
     }
+
+    // As a real handler does, so that a test can stop a call while its answer is still held back.
+    [Fact]
+    public async Task HoldAnswer_CallerCancels_EndsTheCallWithoutTheAnswer()
+    {
+        using var api = new FakeWebApi();
+        using var http = new HttpClient(api);
+        api.HoldAnswer("/movie");
+        using var caller = new CancellationTokenSource();
+        var sending = http.GetAsync(new Uri("https://api.test/movie"), caller.Token);
+
+        await caller.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+    }
 }

@@ -108,8 +108,11 @@ public sealed partial class MovieIntake(
         catch (DbUpdateException e) when (SqliteErrors.IsUniqueIndexRefusal(e))
         {
             // DATA-11: the label was free when SaveCaseAsync looked, and another case took it
-            // before the save. The unique index is the real guard. Anything else it refused would
-            // be a bug, such as a movie that's in the collection already being added again.
+            // before the save. The unique index is the real guard. Genres have one too, and it refuses
+            // the save when this case and the TMDB refresh both bring a genre that's new, in the same
+            // instant (ADR-0018). Nothing is saved then, and the next try finds the genre there.
+            // Anything else refused would be a bug, such as a movie that's in the collection already
+            // being added again.
             await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
             if (await LabelTakenAsync(db, label, cancellationToken))
             {

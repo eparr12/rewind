@@ -80,8 +80,11 @@ public static class RewindCoreServices
         services.AddSingleton<IDrives, SystemDrives>();
         services.AddSingleton<BackupDrive>();
 
-        // One for the whole register, since it does hold state: a second Close Out waits for the first.
-        services.AddSingleton<ICloseOutRegister, CloseOutRegister>();
+        // One for the whole register, since it does hold state: a second Close Out waits for the first. The TMDB refresh
+        // listens to it, so it has to be the one the Store Manager closes out with.
+        services.AddSingleton<CloseOutRegister>();
+        services.AddSingleton<ICloseOutRegister>(provider => provider.GetRequiredService<CloseOutRegister>());
+        services.AddSingleton<ICloseOutEvents>(provider => provider.GetRequiredService<CloseOutRegister>());
         return services;
     }
 
@@ -109,10 +112,11 @@ public static class RewindCoreServices
 
     /// <summary>
     /// Adds intake: TMDB's and UPCitemdb's settings and clients, and the services the Intake
-    /// screen finds titles and movies with, which also need the database and the posters that
-    /// <see cref="AddRewindCore"/> adds. The TMDB refresh, which needs the same, comes with it.
-    /// TMDB's token is a secret, so the host reads it from somewhere outside the repo (SEC-1).
-    /// UPCitemdb's free plan needs none.
+    /// screen finds titles and movies with. The TMDB refresh comes with it, and the schedule that
+    /// runs it a minute after the host starts and after each Close Out. They need the database, the
+    /// posters and Close Out, which <see cref="AddRewindCore"/> adds, so call this after it, and the
+    /// database is ready first. TMDB's token is a secret, so the host reads it from somewhere
+    /// outside the repo (SEC-1). UPCitemdb's free plan needs none.
     /// </summary>
     public static IServiceCollection AddRewindIntake(this IServiceCollection services, IConfiguration configuration)
     {
@@ -144,8 +148,11 @@ public static class RewindCoreServices
         services.AddTransient<IMovieIntake, MovieIntake>();
         services.AddTransient<IBarcodeTitles, BarcodeTitles>();
 
-        // Transient for the same reason, so whatever runs refreshes asks for a new one each time.
+        // Transient for the same reason. The schedule that runs it lives as long as Rewind, so it's given
+        // a way to ask for a new one each time (NET-10).
         services.AddTransient<TmdbRefresh>();
+        services.AddSingleton<Func<TmdbRefresh>>(provider => provider.GetRequiredService<TmdbRefresh>);
+        services.AddHostedService<TmdbRefreshSchedule>();
         return services;
     }
 }

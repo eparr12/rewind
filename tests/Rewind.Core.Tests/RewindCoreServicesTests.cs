@@ -285,6 +285,22 @@ public sealed class RewindCoreServicesTests
         Assert.Same(closeOut, provider.GetRequiredService<ICloseOutRegister>());
     }
 
+    // The TMDB refresh hears of each Close Out from it, so it has to be the one the Store Manager closes out with: a
+    // second one would never raise a thing.
+    [Fact]
+    public async Task AddRewindCore_AnyHost_ProvidesTheCloseOutRegisterAsTheCloseOutEvents()
+    {
+        // A full path on Linux too, as for the label sheets above.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRewindCore(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath() })
+            .Build());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Same(provider.GetRequiredService<ICloseOutRegister>(), provider.GetRequiredService<ICloseOutEvents>());
+    }
+
     // The services that use it are singletons, so two scans can reach it at once. A Random of its own wouldn't
     // be safe across threads, and could quietly start giving nothing but zeros.
     [Fact]
@@ -300,8 +316,8 @@ public sealed class RewindCoreServicesTests
         Assert.Same(Random.Shared, provider.GetRequiredService<Random>());
     }
 
-    // It holds a TmdbClient, which is made to be used for a while and let go, so that its connection can be renewed.
-    // Whatever runs the refresh therefore asks for a new one each time.
+    // It holds a TmdbClient, which is made to be used for a while and let go, so that its connection can be renewed. The
+    // schedule that runs the refresh lives as long as Rewind, so it asks for a new one each time.
     [Fact]
     public async Task AddRewindIntake_AnyHost_ProvidesANewTmdbRefreshEachTime()
     {
@@ -315,7 +331,9 @@ public sealed class RewindCoreServicesTests
         services.AddRewindIntake(configuration);
         await using var provider = services.BuildServiceProvider();
 
-        Assert.NotSame(provider.GetRequiredService<TmdbRefresh>(), provider.GetRequiredService<TmdbRefresh>());
+        var newRefresh = provider.GetRequiredService<Func<TmdbRefresh>>();
+
+        Assert.NotSame(newRefresh(), newRefresh());
     }
 
     // UPCitemdb's limits count every lookup the register makes, whichever screen asks.
