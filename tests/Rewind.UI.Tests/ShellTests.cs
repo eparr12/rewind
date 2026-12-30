@@ -1,3 +1,4 @@
+using System.Reflection;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -1141,7 +1142,154 @@ public sealed class ShellTests : BunitContext
         Assert.Single(cut.FindAll(".labels-and-cards"));
     }
 
+    // Done when (Build Plan 4.5), its second half: Help shows TMDB's logo, which comes from Rewind's own files, so nothing
+    // is fetched (SEC-6), and under it TMDB's notice, word for word as its API terms ask for it.
+    [Fact]
+    public async Task ClickHelp_OnCheckout_ShowsTmdbsLogoAndNotice()
+    {
+        var cut = Render<Shell>();
+
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        var logo = cut.Find(".dialog img");
+        Assert.Equal(("_content/Rewind.UI/img/tmdb-logo.svg", "TMDB"), (logo.GetAttribute("src"), logo.GetAttribute("alt")));
+        Assert.Equal(
+            "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.",
+            logo.NextElementSibling?.TextContent);
+    }
+
+    // GIT-7: which build this is comes from the UI's own assembly, where the .NET SDK wrote the version, a plus sign and
+    // the commit's full hash, or the version alone if these tests were built outside Git.
+    [Fact]
+    public async Task ClickHelp_ThisBuild_SaysItsVersionAndItsCommit()
+    {
+        var built = Assert.Single(typeof(Shell).Assembly.GetCustomAttributes<AssemblyInformationalVersionAttribute>()).InformationalVersion.Split('+');
+        var cut = Render<Shell>();
+
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        var build = built.Length > 1 ? $", build {built[1][..7]}" : "";
+        Assert.StartsWith($"Version {built[0]}{build}\n", cut.Find("#dialog-message").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ClickHelp_OnCheckout_PlaysNothing()
+    {
+        var cut = Render<Shell>();
+
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        Assert.NotNull(_dialogs.Current);
+        Assert.Empty(_sounds.Played);
+    }
+
+    [Theory]
+    [InlineData("OK")]
+    [InlineData("Esc")]
+    [InlineData("X")]
+    public async Task CloseAbout_ByOkEscOrTheX_ClosesTheBox(string way)
+    {
+        var cut = Render<Shell>();
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        await (way switch
+        {
+            "OK" => cut.Find(".dialog button.default").ClickAsync(new MouseEventArgs()),
+            "Esc" => cut.Find(".dialog").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" }),
+            _ => cut.Find(".dialog [aria-label=Close]").ClickAsync(new MouseEventArgs()),
+        });
+
+        Assert.Empty(cut.FindAll(".dialog"));
+    }
+
+    // F1 to F5 wait for the box to close, as for any dialog. From Return, so F1 would open another screen too, and each
+    // screen that opens has a line in the log (OBS-3).
+    [Fact]
+    public async Task OnFunctionKey_AboutOpen_OpensNoScreen()
+    {
+        var cut = Render<Shell>();
+        await cut.InvokeAsync(() => cut.Instance.OnFunctionKey("F2"));
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        foreach (var key in new[] { "F1", "F2", "F3", "F4", "F5" })
+        {
+            await cut.InvokeAsync(() => cut.Instance.OnFunctionKey(key));
+        }
+
+        Assert.Equal(["Opened Return"], LoggedLines);
+        Assert.Equal("About Rewind Video", _dialogs.Current?.Title);
+    }
+
+    // A sale lives in Checkout's own fields (ADR-0003), and the box opens over the Checkout that has it.
+    [Fact]
+    public async Task CloseAbout_OverASale_KeepsTheSaleAndTheSameCheckout()
+    {
+        var cut = await RenderWithASaleAsync();
+        var checkout = cut.FindComponent<Checkout>().Instance;
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        await CloseDialogAsync(cut);
+
+        Assert.Same(checkout, cut.FindComponent<Checkout>().Instance);
+        Assert.Equal(["RV-00042 · Halloween (1978) · $2.00"], cut.FindAll(".checkout-ticket li").Select(line => line.TextContent));
+    }
+
+    // SEC-6: nothing in the box links out, TMDB's logo included.
+    [Fact]
+    public async Task ClickHelp_AboutBox_HasNoHrefLinks()
+    {
+        var cut = Render<Shell>();
+
+        await HelpButton(cut).ClickAsync(new MouseEventArgs());
+
+        Assert.Single(cut.FindAll(".dialog"));
+        Assert.Empty(cut.FindAll("a[href]"));
+    }
+
+    // UI-3: Tab goes through the row in the order it's drawn, the five tabs and then Help. Help is no tab of its own,
+    // since it opens no screen.
+    [Fact]
+    public void Render_TabsRow_HasFiveTabsThenHelpAsTabStops()
+    {
+        var cut = Render<Shell>();
+
+        var stops = cut.FindAll(".shell-tabs a[tabindex='0'], .shell-tabs button:not([disabled]):not([tabindex='-1'])");
+
+        Assert.Equal(
+            ["F1 Checkout", "F2 Return", "F3 Ask the Clerk", "F4 Intake", "F5 Store Manager", "Help"],
+            stops.Select(stop => stop.TextContent));
+        Assert.Equal(5, cut.FindAll("[role=tab]").Count);
+    }
+
+    // UI-3: in the browser, a press of the mouse button moves the focus, which would take it off the box a clerk is
+    // typing in. Nothing in Rewind hears a press on Help, and Blazor cancels it, as on a dialog.
+    [Fact]
+    public async Task MouseDown_OnHelp_LeavesTheFocusWhereItIs()
+    {
+        var cut = Render<Shell>();
+
+        await Assert.ThrowsAsync<MissingEventHandlerException>(() => HelpButton(cut).MouseDownAsync(new MouseEventArgs()));
+
+        Assert.True(HelpButton(cut).HasAttribute("blazor:onmousedown:preventdefault"));
+    }
+
+    // UI-5: a new dialog takes an open one's place, as if the clerk had cancelled it, so Help is out of reach behind a
+    // dialog, like the rest of the screen.
+    [Fact]
+    public async Task ShowAsync_AnyDialog_PutsHelpOutOfReach()
+    {
+        var cut = Render<Shell>();
+
+        await cut.InvokeAsync(() => { _ = _dialogs.ShowAsync(new Dialog(Store.Name, "Due back tonight.")); });
+
+        Assert.NotNull(HelpButton(cut).Closest("[inert]"));
+    }
+
     private IEnumerable<string> LoggedLines => _shellLog.Entries.Select(entry => entry.Message);
+
+    // Help, at the right end of the tabs' row.
+    private static AngleSharp.Dom.IElement HelpButton(IRenderedComponent<Shell> cut) =>
+        cut.FindAll("button").Single(button => button.TextContent == "Help");
 
     // One of F5's own tabs, which a click or Enter opens.
     private static AngleSharp.Dom.IElement StoreManagerTab(IRenderedComponent<Shell> cut, string name) =>

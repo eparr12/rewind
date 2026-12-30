@@ -20,6 +20,10 @@
             <div class="window-body">
                 <div class="dialog-message">
                     <DialogIconImage Icon="dialog.Icon" />
+                    @if (dialog.Heading is { } heading)
+                    {
+                        <p class="dialog-heading">@heading</p>
+                    }
                     <p id="dialog-message">@dialog.Message</p>
                 </div>
                 @if (dialog.Checklist.Count > 0)
@@ -39,6 +43,10 @@
                             </div>
                         }
                     </div>
+                }
+                @if (dialog.Details is { } details)
+                {
+                    <div class="dialog-details">@details</div>
                 }
                 <div class="dialog-buttons">
                     <button class="default" @ref="_ok" @onclick="() => Dialogs.Close(true)">OK</button>

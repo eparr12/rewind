@@ -20,3 +20,7 @@ The `ms_sans_serif` font files in `src/Rewind.UI/wwwroot/css` come with 98.css. 
 
 - [MS Sans Serif](https://fontstruct.com/fontstructions/show/1384746)
 - [MS Sans Serif Bold](https://fontstruct.com/fontstructions/show/1384862)
+
+## TMDB's logo
+
+`src/Rewind.UI/wwwroot/img/tmdb-logo.svg` is TMDB's own logo, unchanged: “Alt short (blue)” from [its logos page](https://www.themoviedb.org/about/logos-attribution). Help > About shows it to credit [TMDB](https://www.themoviedb.org/), as TMDB's terms ask of an app that uses its API. It belongs to TMDB, and Rewind's own license doesn't cover it.

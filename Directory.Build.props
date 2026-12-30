@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <!-- The tag this build is for, without its v (GIT-7). Help > About shows it, and CI fails a tag that doesn't match. -->
+    <Version>0.4.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

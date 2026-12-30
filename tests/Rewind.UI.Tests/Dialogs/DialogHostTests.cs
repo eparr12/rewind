@@ -304,6 +304,56 @@ public sealed class DialogHostTests : BunitContext
         Assert.Empty(first.Intersect(second));
     }
 
+    // The icon comes first, so it stands beside the heading, with the message under it.
+    [Fact]
+    public void Render_Heading_DrawsItAboveTheMessage()
+    {
+        var (host, _) = Show(Note with { Heading = "Be kind, rewind" });
+
+        Assert.Collection(
+            host.Find(".dialog-message").Children,
+            icon => Assert.True(icon.Matches(".dialog-icon")),
+            heading => Assert.Equal(("dialog-heading", "Be kind, rewind"), (heading.ClassName, heading.TextContent)),
+            message => Assert.Equal(("dialog-message", "Due back tonight."), (message.Id, message.TextContent)));
+    }
+
+    [Fact]
+    public void Render_Details_DrawsThemBetweenTheMessageAndTheButtons()
+    {
+        var (host, _) = Show(Note with { Details = builder => builder.AddMarkupContent(0, "<em>Halloween</em>") });
+
+        Assert.Equal(
+            ["dialog-message", "dialog-details", "dialog-buttons"],
+            host.Find(".window-body").Children.Select(child => child.ClassName));
+        Assert.Equal("<em>Halloween</em>", host.Find(".dialog-details").InnerHtml);
+    }
+
+    // A dialog with neither draws just what it drew before there were headings and details. The icon's own drawing is
+    // left out.
+    [Fact]
+    public void Render_NoHeadingOrDetails_DrawsWhatItDrewBefore()
+    {
+        var (host, _) = Show(Note);
+
+        host.MarkupMatches("""
+            <div class="dialog-layer">
+              <div class="window dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-message">
+                <div class="title-bar">
+                  <div class="title-bar-text" id="dialog-title">Rewind Video</div>
+                  <div class="title-bar-controls"><button aria-label="Close" tabindex="-1"></button></div>
+                </div>
+                <div class="window-body">
+                  <div class="dialog-message">
+                    <svg class="dialog-icon" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" diff:ignoreChildren></svg>
+                    <p id="dialog-message">Due back tonight.</p>
+                  </div>
+                  <div class="dialog-buttons"><button class="default">OK</button></div>
+                </div>
+              </div>
+            </div>
+            """);
+    }
+
     private (IRenderedComponent<DialogHost> Host, Task<bool> Answer) Show(Dialog dialog)
     {
         var answer = _dialogs.ShowAsync(dialog);

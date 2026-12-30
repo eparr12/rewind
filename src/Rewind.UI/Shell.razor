@@ -11,16 +11,21 @@
     </div>
     @* While a dialog is open, the screen behind it ignores the mouse and Tab (UI-5). *@
     <div class="window-body shell-body" inert="@DialogOpen">
-        <menu role="tablist">
-            @foreach (var screen in Screens)
-            {
-                <li role="tab" aria-selected="@AriaSelected(screen)">
-                    @* No href: a middle-click on a link would open the browser (SEC-6). tabindex
-                       makes each tab a Tab stop anyway, as an href would (UI-3). *@
-                    <a tabindex="0" @onclick="() => Open(screen)" @onkeydown="e => OnTabKeyDown(e, screen)">@screen.Key @screen.Name</a>
-                </li>
-            }
-        </menu>
+        <div class="shell-tabs">
+            <menu role="tablist">
+                @foreach (var screen in Screens)
+                {
+                    <li role="tab" aria-selected="@AriaSelected(screen)">
+                        @* No href: a middle-click on a link would open the browser (SEC-6). tabindex
+                           makes each tab a Tab stop anyway, as an href would (UI-3). *@
+                        <a tabindex="0" @onclick="() => Open(screen)" @onkeydown="e => OnTabKeyDown(e, screen)">@screen.Key @screen.Name</a>
+                    </li>
+                }
+            </menu>
+            @* A press of the mouse button on Help leaves the focus where it is, as DialogHost's does, so a clerk who's
+               typing goes on typing once the box closes (UI-3). *@
+            <button class="shell-help" @onclick="ShowAbout" @onmousedown:preventDefault>Help</button>
+        </div>
         <div class="window shell-panel" role="tabpanel">
             <div class="window-body">
                 @* UI-6: a screen that throws is logged and shows the error dialog, then Checkout
@@ -156,6 +161,10 @@
             Open(screen);
         }
     }
+
+    // Help has one thing in it, so it opens the About box at once: a menu of one would only add a click. Nothing
+    // waits for the answer, since every way to close the box only closes it.
+    private void ShowAbout() => _ = Dialogs.ShowAsync(AboutBox.For(BuildInfo.Current));
 
     // UI-6: after the error dialog, the clerk lands back on Checkout. When Checkout itself
     // crashed, opening it again would most likely crash it again, and the error dialog that

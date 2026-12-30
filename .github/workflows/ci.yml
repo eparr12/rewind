@@ -18,6 +18,19 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # GIT-7: the register's version, which Help > About shows, always matches a tag. A tag that doesn't
+      # match Directory.Build.props fails here, before anything is built from it.
+      - name: Check the tag against Rewind's version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(dotnet msbuild src/Rewind.UI/Rewind.UI.csproj -getProperty:Version)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG doesn't match Rewind's version, $version. Delete the tag. If $version is right, tag v$version instead. If it isn't, set <Version> in Directory.Build.props in a pull request, then tag main again."
+            exit 1
+          fi
+
       # Directory.Build.props turns warnings into errors (NET-2), and a high or critical
       # advisory fails the restore (SEC-8).
       - name: Build

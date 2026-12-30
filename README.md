@@ -249,6 +249,15 @@ Rewind starts with no seasonal shelves. Start with Halloween, from October 1 to 
 
 Each member's Staff Picks shelf comes with the member, from the moment they're added on the **Members** tab, and goes by their name, so it isn't listed here.
 
+## Help > About
+
+**Help**, at the right end of the F-keys' row, opens the **About Rewind Video** box over any screen. OK, Enter, Esc and the X all close it, and the screen is just as it was, with any sale still on it.
+
+- **Version 0.4.0, build 3d1b985:** the version is `<Version>` in `Directory.Build.props`, which is the tag this build is for (see [Release to the register](#release-to-the-register)). The build is the first seven characters of the commit Rewind was built from, which the .NET SDK adds by itself: `git show 3d1b985` shows that commit, but nothing says so when files had changed since. The version stays the same from one release to the next, so between releases only the build tells two builds apart. A build made outside Git, such as from a zip of the repo, shows the version alone.
+- **Counter firmware: no board connected:** the counter board comes with Phase 5, and its firmware's version goes here then (HW-10).
+- **Stuck? The clerk handbook has the steps.** That's `docs/handbook/handbook.html`, printed on one sheet.
+- **TMDB's logo and notice:** TMDB asks every app that uses its API to show both. The logo is TMDB's own file, unchanged, since TMDB doesn't allow a change of its color or shape (see [Third-party notices](THIRD-PARTY-NOTICES.md)).
+
 ## Screen size
 
 Rewind is laid out for 1024 × 768 (UI-8). On a bigger monitor, set the zoom in `src/Rewind.Register/appsettings.json` to a whole number, such as 2 to draw everything twice as large. Whole numbers keep the pixel fonts sharp.
@@ -276,7 +285,7 @@ dotnet test
 dotnet format --verify-no-changes
 ```
 
-`dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks `keyboard.js` with Node, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one; [ci.yml](.github/workflows/ci.yml) has those commands.
+`dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks `keyboard.js` with Node, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one. When a tag is pushed, it first checks that the tag matches Rewind's version. [ci.yml](.github/workflows/ci.yml) has those commands.
 
 To check the label and card sheets without a printer:
 
@@ -348,23 +357,24 @@ The clerk handbook, `docs/handbook/handbook.html`, is a web page whose own print
 
 The register only ever runs a tagged build (GIT-7).
 
-1. Run the movie-night checklist on the real counter (TEST-9).
-2. On an up-to-date `main` that CI has passed, tag the release and push the tag, for example `git tag v0.1.0` and `git push origin v0.1.0`.
-3. Copy the five sound files into `src/Rewind.Register/Sounds`. They aren't in Git; see [its README](src/Rewind.Register/Sounds/README.md).
-4. Build Rewind and its .NET runtime into one folder:
+1. In a pull request, set `<Version>` in `Directory.Build.props` to the release's version, for example `0.1.0`. Help > About shows it (see [Help > About](#help--about)).
+2. Run the movie-night checklist on the real counter (TEST-9).
+3. On an up-to-date `main` that CI has passed, tag the release and push the tag, for example `git tag v0.1.0` and `git push origin v0.1.0`. The tag is a v and the version, and CI fails one that doesn't match. Delete that tag with `git push --delete origin v0.1.0` and `git tag -d v0.1.0`, then put it or the version right.
+4. Copy the five sound files into `src/Rewind.Register/Sounds`. They aren't in Git; see [its README](src/Rewind.Register/Sounds/README.md).
+5. Build Rewind and its .NET runtime into one folder:
 
    ```
    dotnet publish src/Rewind.Register -c Release -r win-x64 --self-contained
    ```
 
-5. Zip that folder and attach the zip to the tag's GitHub release. In PowerShell:
+6. Zip that folder and attach the zip to the tag's GitHub release. In PowerShell:
 
    ```
    Compress-Archive src\Rewind.Register\bin\Release\net10.0-windows\win-x64\publish\* rewind-v0.1.0.zip
    gh release create v0.1.0 rewind-v0.1.0.zip
    ```
 
-6. On the register, shut Rewind down (F5, then Shut Down, then OK). Rename its program folder, the one Task Scheduler starts `Rewind.Register.exe` from, to keep the old version, unzip the release into a new folder with the original name, and start Rewind. If the release adds a migration, Rewind backs up the database before applying it.
+7. On the register, shut Rewind down (F5, then Shut Down, then OK). Rename its program folder, the one Task Scheduler starts `Rewind.Register.exe` from, to keep the old version, unzip the release into a new folder with the original name, and start Rewind. If the release adds a migration, Rewind backs up the database before applying it.
 
 The zip includes `appsettings.json`, so a setting changed by hand on the register is lost unless the repo has it too.
 
