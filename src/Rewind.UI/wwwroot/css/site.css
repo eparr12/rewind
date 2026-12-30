@@ -31,6 +31,18 @@ body {
   min-height: 0;
 }
 
+/* The tabs' row, with Help at its right end. */
+.shell-tabs {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* A button is 1px taller than the tabs, so Help starts 1px above them, and the screens keep all of their height: F3
+   has 4px to spare at zoom 2 (UI-8). */
+.shell-help {
+  margin-top: -1px;
+}
+
 .shell-panel {
   flex: 1;
   min-height: 0;
@@ -69,10 +81,29 @@ body {
   flex: none;
 }
 
-/* A dialog's checklist, such as what Close Out did, sits between the message and the buttons, in
-   line with the message's words: past its 8px padding, the 32px icon and the 16px gap. The 16px
-   under the last line match the message's own above the buttons. */
-.dialog-checklist {
+/* With a heading, such as the About box's, the icon stands beside the heading, as in Windows 98, and the message is
+   under the heading. */
+.dialog-message:has(> .dialog-heading) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 16px;
+}
+
+.dialog-heading {
+  font-size: 22px; /* twice the pixel font's 11px, so its pixels stay square */
+  font-weight: bold;
+}
+
+.dialog-heading + p {
+  grid-column: 2;
+}
+
+/* A dialog's checklist, such as what Close Out did, and its details, such as TMDB's credit in the
+   About box, sit between the message and the buttons, in line with the message's words: past its
+   8px padding, the 32px icon and the 16px gap. The 16px under the last line match the message's
+   own above the buttons. */
+.dialog-checklist,
+.dialog-details {
   padding: 0 8px 16px 56px;
 }
 
@@ -80,6 +111,16 @@ body {
   display: flex;
   justify-content: center;
   gap: 6px;
+}
+
+/* TMDB's credit in the About box (Build Plan 4.5): its logo on its own dark blue, with its notice under it. */
+.tmdb-credit img {
+  padding: 5px 7px;
+  background: #0d253f;
+}
+
+.tmdb-credit p {
+  margin: 6px 0 0;
 }
 
 .diagnostics {
