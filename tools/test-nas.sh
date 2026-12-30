@@ -1,9 +1,11 @@
 #!/bin/sh
 # A NAS to test against: OpenSSH's own server, run as an ordinary user. It's SFTP only, lets in whoever holds one key,
-# and lands them in a folder laid out like our NAS's. Only this PC can reach it. Ctrl+C unplugs it.
+# and lands them in a folder laid out like our NAS's. Only this PC can reach it. Ctrl+C unplugs it, and cuts off any
+# connection that's open.
 #   sh tools/test-nas.sh <folder> <port> <public key file>
-# The folder is made if it isn't there, and its path can't have a space in it. It keeps the host key, so the same NAS
-# comes back the next time. What's printed goes in keys\secrets.json, beside "Tmdb".
+# The folder is made if it isn't there. Its path can't have a space in it, and in WSL it has to be on Linux's own disk,
+# such as ~/test-nas: on Windows' disk everyone may read the host key, so the server won't use it. The folder keeps that
+# key, so the same NAS comes back the next time. What's printed goes in keys\secrets.json, beside "Tmdb".
 set -eu
 usage='usage: sh tools/test-nas.sh <folder> <port> <public key file>'
 folder=${1:?$usage}
@@ -41,5 +43,9 @@ cat << EOF
 }
 EOF
 
-# In this shell's place, so Ctrl+C reaches it. Its log comes out here.
-exec /usr/sbin/sshd -D -e -f "$folder/etc/sshd_config"
+# Every open connection has a process of its own that Ctrl+C doesn't reach, so those are stopped here. The log comes out
+# in this window.
+/usr/sbin/sshd -D -e -f "$folder/etc/sshd_config" &
+server=$!
+trap 'kill "$server" $(pgrep -P "$server"); wait' HUP INT TERM
+wait "$server"

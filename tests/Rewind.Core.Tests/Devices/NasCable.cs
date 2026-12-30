@@ -13,14 +13,12 @@ internal sealed class NasCable : IDisposable
     private readonly TcpListener _rewindsEnd = new(IPAddress.Loopback, 0);
     private readonly TcpClient _nassEnd = new();
     private readonly TaskCompletionSource _pulled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private long _untilPulled;
+    private long _untilPulled = long.MaxValue;
     private long _lost;
 
     /// <param name="nas">The NAS's settings, whose port becomes this end of the cable.</param>
-    /// <param name="pulledAfter">Pulls it once Rewind has sent this many bytes. Unless a test says, only <see cref="Pull"/> does.</param>
-    public NasCable(NasOptions nas, long pulledAfter = long.MaxValue)
+    public NasCable(NasOptions nas)
     {
-        _untilPulled = pulledAfter;
         _rewindsEnd.Start();
         _ = PassAsync(nas.Port);
         nas.Port = ((IPEndPoint)_rewindsEnd.LocalEndpoint).Port;
@@ -32,7 +30,8 @@ internal sealed class NasCable : IDisposable
     /// <summary>How many bytes Rewind has sent since it was pulled.</summary>
     public long Lost => Interlocked.Read(ref _lost);
 
-    public void Pull() => Interlocked.Exchange(ref _untilPulled, -1);
+    /// <summary>Pulls it now, or once Rewind has sent this many more bytes.</summary>
+    public void Pull(long after = 0) => Interlocked.Exchange(ref _untilPulled, after - 1);
 
     public void Dispose()
     {

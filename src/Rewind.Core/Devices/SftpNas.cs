@@ -7,10 +7,10 @@ using Renci.SshNet.Messages.Transport;
 namespace Rewind.Core.Devices;
 
 /// <summary>
-/// Our real NAS, over SFTP through SSH.NET, whose types and exceptions stay in here. It trusts one machine (SEC-4): the
-/// one whose Ed25519 host key has the fingerprint in <see cref="NasOptions"/>, checked on every connection before the
-/// register's own key is offered. That key is the file <see cref="KeyFileName"/> in the keys folder, read each time
-/// it's needed, so Rewind starts without one.
+/// Our real NAS, over SFTP. Only this class knows SSH.NET, whose failures leave it as an answer or in a
+/// <see cref="NasException"/>. It trusts one machine (SEC-4): the one whose Ed25519 host key has the fingerprint in
+/// <see cref="NasOptions"/>, checked on every connection before the register's own key is offered. That key is the file
+/// <see cref="KeyFileName"/> in the keys folder, read each time it's needed, so Rewind starts without one.
 /// </summary>
 public sealed partial class SftpNas(
     IOptions<NasOptions> options,

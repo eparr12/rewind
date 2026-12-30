@@ -22,11 +22,11 @@ internal sealed class TestNas : IAsyncDisposable
     // Far longer than a server on this PC takes to log a line.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
-    private readonly Process _sshd;
+    private readonly Process _script;
 
-    private TestNas(Process sshd, NasOptions settings, string files)
+    private TestNas(Process script, NasOptions settings, string files)
     {
-        _sshd = sshd;
+        _script = script;
         Settings = settings;
         Files = files;
     }
@@ -56,7 +56,7 @@ internal sealed class TestNas : IAsyncDisposable
         {
             var nas = await RunScriptAsync(folder, Path.Combine(paths.Keys, SftpNas.KeyFileName + ".pub"), full, cancellationToken);
             var log = await nas.LogUpToAsync("Server listening on", cancellationToken);
-            if (!nas._sshd.HasExited)
+            if (!nas._script.HasExited)
             {
                 return nas;
             }
@@ -73,7 +73,7 @@ internal sealed class TestNas : IAsyncDisposable
         var log = new StringBuilder();
         try
         {
-            while (await _sshd.StandardError.ReadLineAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken) is { } line)
+            while (await _script.StandardError.ReadLineAsync(cancellationToken).AsTask().WaitAsync(Patience, cancellationToken) is { } line)
             {
                 log.AppendLine(line);
                 if (line.Contains(text, StringComparison.Ordinal))
@@ -87,21 +87,24 @@ internal sealed class TestNas : IAsyncDisposable
             Assert.Fail($"The server never logged \"{text}\", only: {log}");
         }
 
-        await _sshd.WaitForExitAsync(cancellationToken);
+        await _script.WaitForExitAsync(cancellationToken);
         return log.ToString();
     }
 
-    /// <summary>Stops the server and every connection to it, as turning SFTP off on the NAS would.</summary>
+    /// <summary>Stops it the way Ctrl+C does, which cuts off any connection that's open too.</summary>
     public async Task StopAsync()
     {
-        _sshd.Kill(entireProcessTree: true);
-        await _sshd.WaitForExitAsync();
+        using var kill = Process.Start("kill", [$"{_script.Id}"]);
+
+        // The server and every connection's process can write to its log, so it ends once the last of them is gone.
+        await _script.StandardError.ReadToEndAsync().WaitAsync(Patience);
     }
 
     public async ValueTask DisposeAsync()
     {
-        await StopAsync();
-        _sshd.Dispose();
+        _script.Kill(entireProcessTree: true);
+        await _script.WaitForExitAsync();
+        _script.Dispose();
     }
 
     private static void SkipWithoutAServer()
@@ -126,30 +129,30 @@ internal sealed class TestNas : IAsyncDisposable
 
     private static async Task<TestNas> RunScriptAsync(string folder, string publicKey, bool full, CancellationToken cancellationToken)
     {
-        string[] script = [Script(), folder, $"{FreePort()}", publicKey];
-        var sshd = Process.Start(new ProcessStartInfo("sh", full ? ["-c", WithNoRoom, "sh", .. script] : script)
+        string[] command = [ScriptFile(), folder, $"{FreePort()}", publicKey];
+        var script = Process.Start(new ProcessStartInfo("sh", full ? ["-c", WithNoRoom, "sh", .. command] : command)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         }) ?? throw new InvalidOperationException("sh didn't start.");
 
-        // The Nas section, in the braces that secrets.json has around it. sshd takes the script's place after it.
+        // The Nas section, in the braces that secrets.json has around it.
         var section = new StringBuilder("{");
         string? line;
         do
         {
-            line = await sshd.StandardOutput.ReadLineAsync(cancellationToken);
+            line = await script.StandardOutput.ReadLineAsync(cancellationToken);
             section.AppendLine(line);
         }
         while (line is not (null or "}"));
 
         using var secrets = new MemoryStream(Encoding.UTF8.GetBytes(section.Append('}').ToString()));
         var settings = new ConfigurationBuilder().AddJsonStream(secrets).Build().GetSection(NasOptions.SectionName).Get<NasOptions>();
-        return new(sshd, settings ?? new(), Path.Combine(folder, "files"));
+        return new(script, settings ?? new(), Path.Combine(folder, "files"));
     }
 
     // The folder the solution is in, up from the one the tests were built into.
-    private static string Script()
+    private static string ScriptFile()
     {
         var folder = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(folder, "Rewind.slnx")))

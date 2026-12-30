@@ -261,6 +261,20 @@ public sealed class SftpNasTests : IDisposable
         await listing.WaitAsync(TooLong, ct);
     }
 
+    // The NAS's own log has each connection's end.
+    [Fact]
+    public async Task DisposeAsync_OurNas_ClosesTheConnection()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        var connection = await ConnectAsync(nas.Settings, ct);
+
+        await connection.DisposeAsync();
+
+        var log = await nas.LogUpToAsync("Disconnected from user", ct);
+        Assert.Contains("Disconnected from user", log, StringComparison.Ordinal);
+    }
+
     // SSH.NET gives a silent NAS a second to say goodbye, and the screens' thread would stop for it.
     [Fact]
     public async Task DisposeAsync_SilentNas_HandsBackBeforeItsDone()
@@ -305,7 +319,9 @@ public sealed class SftpNasTests : IDisposable
         await using var connection = await ConnectAsync(nas.Settings, ct);
         var file = await WriteFileAsync(100, ct);
 
-        await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "nowhere/tonight.db", ct));
+        var failure = await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "nowhere/tonight.db", ct));
+
+        Assert.Equal("The NAS didn't take nowhere/tonight.db.", failure.Message);
     }
 
     // ADR-0013: the old file is still there, whole, and what went up of the new one isn't. The longer file is refused as it's
@@ -379,7 +395,9 @@ public sealed class SftpNasTests : IDisposable
         await connection.ListFilesAsync("backups", ct);
         await nas.StopAsync();
 
-        await Assert.ThrowsAsync<NasException>(() => connection.ListFilesAsync("backups", ct));
+        var failure = await Assert.ThrowsAsync<NasException>(() => connection.ListFilesAsync("backups", ct));
+
+        Assert.Equal("The NAS didn't list backups.", failure.Message);
     }
 
     [Fact]
@@ -412,16 +430,18 @@ public sealed class SftpNasTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listing.WaitAsync(TooLong, ct));
     }
 
-    // SSH.NET's own limit doesn't reach a send that waits for room in the network's buffers, and a socket's on Windows holds
-    // 64 KB. So Rewind never has more than one piece on its way. A silent NAS is waited for once, not once for each step.
+    // SSH.NET's limit doesn't reach a send that waits for room in the network's buffers: with a limit of 2 seconds, its own
+    // UploadFile was still waiting after 20. So Rewind never has more than one piece on its way. A silent NAS is waited for
+    // once, not once for each step.
     [Fact]
     public async Task PutAsync_NasGoesSilentPartway_ThrowsOnceTheLimitIsUpHavingSentOnePiece()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
-        using var cable = new NasCable(nas.Settings, pulledAfter: 1_000_000);
+        using var cable = new NasCable(nas.Settings);
         await using var connection = await ConnectAsync(nas.Settings, ct, ShortWait);
         var file = await WriteFileAsync(4_000_000, ct);
+        cable.Pull(after: 1_000_000);
 
         var putting = connection.PutAsync(file, "backups/tonight.db", ct);
         await cable.Pulled.WaitAsync(TooLong, ct);
@@ -430,15 +450,19 @@ public sealed class SftpNasTests : IDisposable
         Assert.InRange(cable.Lost, 1, OnePiece);
     }
 
-    [Fact]
-    public async Task PutAsync_CancelledPartway_ThrowsAtOnce()
+    // As the NAS is asked to open the file, and with part of it up.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1_000_000)]
+    public async Task PutAsync_CancelledWhileItWaits_ThrowsAtOnce(long sentFirst)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
-        using var cable = new NasCable(nas.Settings, pulledAfter: 1_000_000);
+        using var cable = new NasCable(nas.Settings);
         await using var connection = await ConnectAsync(nas.Settings, ct);
         var file = await WriteFileAsync(4_000_000, ct);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cable.Pull(after: sentFirst);
 
         var putting = connection.PutAsync(file, "backups/tonight.db", cancel.Token);
         await cable.Pulled.WaitAsync(TooLong, ct);
