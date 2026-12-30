@@ -308,10 +308,30 @@ public sealed class SftpNasTests : IDisposable
         await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "nowhere/tonight.db", ct));
     }
 
-    // ADR-0013: a folder stands where the file goes, so it goes up whole and then can't take its place. What did go up is
-    // taken away again, since a NAS that's full would only fill up more.
+    // ADR-0013: the old file is still there, whole, and what went up of the new one isn't. A write to /dev/full fails as one
+    // to a disk with no room left does. The longer file is refused a piece in, and the shorter one only as it's closed.
+    [Theory]
+    [InlineData(100_000)]
+    [InlineData(100)]
+    public async Task PutAsync_NasIsFull_ThrowsAndLeavesTheOldFileAlone(int length)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+        var file = await WriteFileAsync(length, ct);
+        var onNas = Path.Combine(nas.Files, "backups", "tonight.db");
+        await File.WriteAllTextAsync(onNas, "the old one", ct);
+        File.CreateSymbolicLink(onNas + ".partial", "/dev/full");
+
+        await Assert.ThrowsAsync<NasException>(() => connection.PutAsync(file, "backups/tonight.db", ct));
+
+        Assert.Equal([onNas], Directory.EnumerateFileSystemEntries(Path.Combine(nas.Files, "backups")));
+        Assert.Equal("the old one", await File.ReadAllTextAsync(onNas, ct));
+    }
+
+    // The same when a folder stands where the file goes, so it goes up whole and then can't take its place.
     [Fact]
-    public async Task PutAsync_RefusedPartway_ThrowsAndLeavesNoPartial()
+    public async Task PutAsync_FolderInItsPlace_ThrowsAndLeavesNoPartial()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);

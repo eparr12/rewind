@@ -195,7 +195,8 @@ public sealed partial class SftpNas(
             }
             catch (SftpException)
             {
-                // The NAS said no, so it's still there to be asked, and a full one needs the room (ADR-0013).
+                // The NAS said no, so it's still there to be asked. What went up is taken away again (ADR-0013), and a full
+                // NAS has its room back once the connection closes.
                 await client.DeleteFileAsync(partial, cancellationToken);
                 throw;
             }
