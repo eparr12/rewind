@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -27,6 +28,10 @@ public sealed partial class PhoneCatalog(
     private const string CatalogFileName = "catalog.json";
     private const string ThumbsFolder = "thumbs";
 
+    // How much of a picture's hash goes in its thumbnail's name: enough to tell one movie's pictures apart,
+    // and short enough to read (ADR-0019).
+    private const int HashDigits = 8;
+
     // UTC to the second, ending in Z, such as 2026-10-24T02:15:00Z.
     private const string GeneratedAtFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
@@ -39,10 +44,11 @@ public sealed partial class PhoneCatalog(
     /// <summary>
     /// Writes the outbox from the collection as it is now, and returns how many movies catalog.json lists. A
     /// movie is listed when at least one of its cases isn't retired, so one that's checked out still counts,
-    /// with the factory UPCs of those cases. Each movie's thumbnail is copied from the data folder first, and
-    /// catalog.json is written last, so it never names a thumbnail that isn't there. Each file is written
-    /// whole under another name and then moved into place, so a write that fails or is cancelled leaves the
-    /// last good catalog.json as it was. Nothing in the outbox is ever deleted. A file that can't be read or
+    /// with the factory UPCs of those cases. Each movie's thumbnail is copied from the data folder first, under
+    /// a name that changes with its picture, and catalog.json is written last, so it never names a thumbnail
+    /// that isn't there. Each file is written whole under another name and then moved into place, so a write
+    /// that fails or is cancelled leaves the last good catalog.json as it was. Nothing in the outbox is ever
+    /// deleted, and a thumbnail there is never written over (ADR-0019). A file or folder that can't be read or
     /// written throws, and so does a cancel.
     /// </summary>
     public async Task<int> WriteAsync(CancellationToken cancellationToken)
@@ -54,15 +60,17 @@ public sealed partial class PhoneCatalog(
 
         // Thumbnails first and catalog.json last, the order Build Plan 7.2 uploads them in. A movie entered by
         // hand has no TMDB ID, and so no thumbnail.
-        foreach (var tmdbId in movies.Select(movie => movie.TmdbId).OfType<int>())
+        var listed = new List<ListedMovie>(movies.Count);
+        foreach (var movie in movies)
         {
-            await CopyThumbAsync(tmdbId, thumbs, cancellationToken);
+            var thumb = movie.TmdbId is { } tmdbId ? await CopyThumbAsync(tmdbId, thumbs, cancellationToken) : null;
+            listed.Add(ToListed(movie, thumb));
         }
 
         var catalog = new CatalogFile(
             FormatVersion,
             generatedAt.ToString(GeneratedAtFormat, CultureInfo.InvariantCulture),
-            [.. movies.Select(movie => ToListed(movie, thumbs))]);
+            listed);
         await WholeFile.WriteAsync(Path.Combine(_paths.Outbox, CatalogFileName), JsonSerializer.SerializeToUtf8Bytes(catalog, Json), cancellationToken);
         LogWritten(logger, catalog.Movies.Count);
         return catalog.Movies.Count;
@@ -99,46 +107,53 @@ public sealed partial class PhoneCatalog(
             .ToListAsync(cancellationToken);
     }
 
-    // Copied when the outbox has no thumbnail for the movie, or has one whose bytes differ from the register's.
-    // Both are read whole: a thumbnail is a few kilobytes.
-    private async Task CopyThumbAsync(int tmdbId, string thumbs, CancellationToken cancellationToken)
+    // Copies the movie's thumbnail to the outbox and returns its file name there, or null when it has none. The
+    // name says which picture it is, so a file that has it already is the right one, and is never written over
+    // (ADR-0019). The data folder's is read whole to name it: a thumbnail is about 15 KB.
+    private async Task<string?> CopyThumbAsync(int tmdbId, string thumbs, CancellationToken cancellationToken)
     {
-        var fileName = Posters.FileNameFor(tmdbId); // SEC-5: named for the TMDB ID, never the title
-        var saved = Path.Combine(_paths.Thumbs, fileName);
+        var saved = Path.Combine(_paths.Thumbs, Posters.FileNameFor(tmdbId));
         if (!File.Exists(saved))
         {
-            return; // never downloaded, or not yet downloaded again after a restore
+            return NewestThumb(tmdbId, thumbs); // never downloaded, or not yet downloaded again after a restore
         }
 
         var jpeg = await File.ReadAllBytesAsync(saved, cancellationToken);
+        var fileName = ThumbNameFor(tmdbId, Convert.ToHexStringLower(SHA256.HashData(jpeg))[..HashDigits]);
         var copy = Path.Combine(thumbs, fileName);
-        if (File.Exists(copy) && (await File.ReadAllBytesAsync(copy, cancellationToken)).AsSpan().SequenceEqual(jpeg))
+        if (!File.Exists(copy))
         {
-            return; // the same one, so it isn't written again
+            await WholeFile.WriteAsync(copy, jpeg, cancellationToken);
         }
 
-        await WholeFile.WriteAsync(copy, jpeg, cancellationToken);
+        return fileName;
     }
 
-    // A movie names its thumbnail when the outbox holds it, even when the data folder no longer does, such as
-    // after a restore, before the posters download again. Each UPC is listed once, in order by character code,
-    // as SQLite sorts the titles.
-    private static ListedMovie ToListed(MovieRow movie, string thumbs)
+    // The last thumbnail written to the outbox for a movie the data folder has none for, or null. Neither a
+    // file a crash left unfinished, whose name ends in .partial, nor one from before ADR-0019, such as 948.jpg,
+    // matches.
+    private static string? NewestThumb(int tmdbId, string thumbs) =>
+        Path.GetFileName(Directory.EnumerateFiles(thumbs, ThumbNameFor(tmdbId, "*")).MaxBy(File.GetLastWriteTimeUtc));
+
+    // A thumbnail's name in the outbox, such as 948-9f86d081.jpg: the movie's TMDB ID, never its title (SEC-5),
+    // then the start of its picture's hash. With * for the picture, it's a pattern that matches all the movie's.
+    private static string ThumbNameFor(int tmdbId, string picture) =>
+        string.Create(CultureInfo.InvariantCulture, $"{tmdbId}-{picture}.jpg");
+
+    // Each UPC is listed once, in order by character code, as SQLite sorts the titles.
+    private static ListedMovie ToListed(MovieRow movie, string? thumb)
     {
-        var fileName = movie.TmdbId is { } tmdbId ? Posters.FileNameFor(tmdbId) : null;
-        var thumb = fileName is not null && File.Exists(Path.Combine(thumbs, fileName))
-            ? $"{ThumbsFolder}/{fileName}" // a web path, so a forward slash on every OS
-            : null;
+        var path = thumb is null ? null : $"{ThumbsFolder}/{thumb}"; // a web path, so a forward slash on every OS
         var upcs = new SortedSet<string>(movie.CaseUpcs, StringComparer.Ordinal);
-        return new ListedMovie(movie.Title, movie.Year, movie.Rating, movie.Minutes, movie.Genres, thumb, [.. upcs]);
+        return new ListedMovie(movie.Title, movie.Year, movie.Rating, movie.Minutes, movie.Genres, path, [.. upcs]);
     }
 
     // Information (OBS-3): a Close Out step, and how many movies the phones will know.
     [LoggerMessage(Level = LogLevel.Information, Message = "Wrote the phone catalog to the outbox: movies {Movies}")]
     private static partial void LogWritten(ILogger logger, int movies);
 
-    // What the read gives each movie: the TMDB ID that names its thumbnail, what catalog.json lists, and the
-    // UPC of each of its cases that has one and isn't retired, repeats and all.
+    // What the read gives each movie: the TMDB ID that starts its thumbnail's name, what catalog.json lists, and
+    // the UPC of each of its cases that has one and isn't retired, repeats and all.
     private sealed record MovieRow(int? TmdbId, string Title, int? Year, string? Rating, int? Minutes, List<string> Genres, List<string> CaseUpcs);
 
     // catalog.json, field for field, in catalog-json.md's order.
