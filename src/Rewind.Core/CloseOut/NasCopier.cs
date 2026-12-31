@@ -11,8 +11,8 @@ namespace Rewind.Core.CloseOut;
 /// Copies the register's backups and the phone catalog to our NAS (Build Plan 7.2, ADR-0020). What the NAS is missing
 /// is the queue: each copy lists what's there and sends the rest, so a night the NAS was unplugged catches up by itself,
 /// with no list of retries to keep. catalog.json goes last, so the phones never read one that names a picture the NAS
-/// doesn't have. Then the thumbnails it doesn't name are deleted. Nothing else on the NAS ever is: it keeps every
-/// backup, and whatever else is in its catalog folder.
+/// doesn't have. Then the thumbnails it doesn't name are deleted. Nothing else on the NAS ever is, apart from the
+/// .partial of a put it refuses partway: it keeps every backup, and whatever else is in its catalog folder.
 /// </summary>
 public sealed partial class NasCopier(
     Backups backups,

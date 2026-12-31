@@ -23,8 +23,8 @@ public enum NasCopyStatus
 
     /// <summary>
     /// The NAS went away, stopped answering or refused something before Rewind knew that catalog.json was up. What was
-    /// sent by then stays there, and the next copy sends the rest. Nothing was deleted, so the catalog.json that's there
-    /// still has every picture it names.
+    /// sent by then stays there, and the next copy sends the rest. No thumbnail was deleted, so the catalog.json that's
+    /// there still has every picture it names.
     /// </summary>
     StoppedPartway,
 }

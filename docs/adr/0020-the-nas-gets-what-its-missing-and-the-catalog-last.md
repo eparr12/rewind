@@ -26,7 +26,7 @@ Each copy works out what the NAS is missing, sends that with `catalog.json` last
    3. `catalog.json`, every time. Now the copy is done, and nothing hears a cancel any more (NET-7).
    4. A second listing of the thumbnails, and a delete for each file there that `catalog.json` doesn't name: a replaced picture, a retired movie's, a plain one from 7.1, and the `.partial` of a put that was cut short. The first listing won't do, because the puts have changed the folder: a `.partial` that was on it can be a finished picture by now.
 3. **Only what `catalog.json` names is sent from the outbox,** never whatever is in the folder. So a stray file or a `.partial` never reaches the phones (SEC-2), and the last copy's time stays on the register (ADR-0021).
-4. **Nothing else on the NAS is ever deleted.** It keeps every backup, and 7.3's phone app will sit beside `catalog.json`.
+4. **Nothing else on the NAS is ever deleted,** apart from the `.partial` of a put it refuses partway (#143). It keeps every backup, and 7.3's phone app will sit beside `catalog.json`.
 5. **The first failure ends the copy,** with one Warning that says how much went. After one, every later call could wait just as long for the same failure.
 6. **A delete that fails doesn't undo the copy.** It gets a Warning, and the rest wait for the next copy.
 7. **The answer is a status and two counts** (NET-12): copied, not set up, no answer, not our NAS, not let in, or stopped partway, and how many backups and thumbnails were sent. The connection logs why it couldn't connect, so the copy doesn't log it again (OBS-4).
