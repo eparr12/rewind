@@ -121,12 +121,12 @@ public sealed class NasCopierTests
     }
 
     // SEC-2: only what catalog.json names ever reaches the phones. The outbox has a picture that it doesn't name, one that
-    // a crash left unfinished, and a note. In the backups folder only a backup counts as one: the README says to keep the
-    // scanner driver's installer there.
+    // a crash left unfinished, and the time of the last copy, which stays on the register (ADR-0021). In the backups folder
+    // only a backup counts as one: the README says to keep the scanner driver's installer there.
     [Theory]
     [InlineData("outbox/thumbs/4232-2368c0e9.jpg")]
     [InlineData("outbox/thumbs/578-c5ff25bd.jpg.partial")]
-    [InlineData("outbox/note.txt")]
+    [InlineData("outbox/last-nas-copy.txt")]
     [InlineData("backups/TEEMI-VCOM-Driver-Setup.exe")]
     [InlineData("backups/rewind-2026-10-09-2215.db.partial")]
     public async Task CopyAsync_StrayFileOnTheRegister_IsNeverSent(string stray)
