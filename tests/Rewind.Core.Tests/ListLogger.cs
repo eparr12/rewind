@@ -2,8 +2,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Rewind.Core.Tests;
 
-/// <summary>Records each entry it's asked to log instead of writing it anywhere.</summary>
-internal sealed class ListLogger<T> : ILogger<T>
+/// <summary>
+/// Records each entry it's asked to log instead of writing it anywhere. A test that needs something done partway
+/// through a call, such as a cancel just after one of its steps is logged, can have it done here.
+/// </summary>
+/// <param name="afterEach">What to do as soon as an entry is recorded, given its level.</param>
+internal sealed class ListLogger<T>(Action<LogLevel>? afterEach = null) : ILogger<T>
 {
     private readonly List<(LogLevel Level, string Message, Exception? Exception)> _entries = [];
 
@@ -19,6 +23,9 @@ internal sealed class ListLogger<T> : ILogger<T>
         EventId eventId,
         TState state,
         Exception? exception,
-        Func<TState, Exception?, string> formatter) =>
+        Func<TState, Exception?, string> formatter)
+    {
         _entries.Add((logLevel, formatter(state, exception), exception));
+        afterEach?.Invoke(logLevel);
+    }
 }
