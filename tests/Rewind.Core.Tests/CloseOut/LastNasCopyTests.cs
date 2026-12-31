@@ -116,17 +116,23 @@ public sealed class LastNasCopyTests
             log.Entries);
     }
 
-    // GEN-7, as above, with what was thrown (OBS-4): another program has the file open and shares it with nobody.
+    // GEN-7, as above, with what was thrown (OBS-4): another program has the file open and shares it with nobody. It's
+    // held from the moment it's made, because once a file is closed, something else on the PC, such as a virus scan, can
+    // have it open for a moment, and then the test can't hold it.
     [Fact]
     public async Task Read_FileHeldByAnotherProgram_AnswersNoneWithOneWarning()
     {
+        var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
-        var file = await PutAsync(rewind, "2026-10-24T02:15:00Z", TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(rewind.Paths.Outbox);
+        var file = Path.Combine(rewind.Paths.Outbox, "last-nas-copy.txt");
         var log = new ListLogger<LastNasCopy>();
         NasCopyAge? age;
 
-        await using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        await using (var held = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
+            await held.WriteAsync("2026-10-24T02:15:00Z"u8.ToArray(), ct);
+            await held.FlushAsync(ct);
             age = CopyFor(rewind, log).Read();
         }
 
