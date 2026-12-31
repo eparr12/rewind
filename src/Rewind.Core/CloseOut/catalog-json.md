@@ -13,7 +13,7 @@ The phone catalog's file, and the only thing the phone app shares with Rewind (A
       "minutes": null, "genres": [], "thumb": null, "upcs": [] },
     { "title": "Jaws", "year": 1975, "rating": "PG",
       "minutes": 124, "genres": ["Adventure", "Horror"],
-      "thumb": "thumbs/578.jpg", "upcs": ["012345678905"] }
+      "thumb": "thumbs/578-c5ff25bd.jpg", "upcs": ["012345678905"] }
   ]
 }
 ```
@@ -37,7 +37,7 @@ Each movie has these seven fields, and nothing else:
 | `rating` | string or null | Its US rating isn't known. Otherwise it's G, PG, PG-13, R or NC-17, written just so. |
 | `minutes` | number or null | How long it runs isn't known. |
 | `genres` | array of strings | Never null. TMDB's genre names, such as Horror. Empty for a movie with none, such as one entered by hand. |
-| `thumb` | string or null | The outbox has no thumbnail for it: it was entered by hand, TMDB has no poster for it, or its poster never downloaded. Otherwise it's the thumbnail's path from catalog.json, with a forward slash, such as `thumbs/578.jpg`. |
+| `thumb` | string or null | The outbox has no thumbnail for it: it was entered by hand, TMDB has no poster for it, or its poster never downloaded. Otherwise it's the thumbnail's path from catalog.json, with a forward slash, such as `thumbs/578-c5ff25bd.jpg`; see [Thumbnails](#thumbnails). |
 | `upcs` | array of strings | Never null. The factory barcodes of its cases that aren't retired, each once. Empty when none of those cases came with one. |
 
 ## Which movies are in
@@ -54,13 +54,17 @@ Each is 12 or 13 digits, in the form the register saves: a 13-digit EAN that sta
 
 ## Order
 
-Movies come in order of title, then year, with an unknown year first, then the order they were added to Rewind. Titles compare character by character, by each character's code, so capitals come before lower case, and "home movies" comes after "Jaws". Each movie's genres and UPCs are sorted the same way. So the same collection always writes the same file, apart from `generatedAt`. An app that wants another order sorts the movies itself.
+Movies come in order of title, then year, with an unknown year first, then the order they were added to Rewind. Titles compare character by character, by each character's code, so capitals come before lower case, and "home movies" comes after "Jaws". Each movie's genres and UPCs are sorted the same way. So the same collection, with the same pictures, always writes the same file, apart from `generatedAt`. An app that wants another order sorts the movies itself.
 
 ## Thumbnails
 
-The `thumbs` folder holds JPEG posters 154 pixels wide, each named for its movie's TMDB ID, such as `578.jpg`, never for its title (SEC-5). Close Out copies a movie's thumbnail there from the register's `data\thumbs` when the outbox doesn't have it, or has different bytes under its name, and writes catalog.json last, so the file never names a thumbnail that isn't there yet. Build Plan 7.2 uploads them in the same order. A thumbnail keeps its name when its movie's poster changes, so a file can change under the same name.
+The `thumbs` folder holds JPEG posters 154 pixels wide. Each one's name is its movie's TMDB ID, a hyphen, and the first eight hex digits of the SHA-256 of the file's bytes, in lower case, such as `578-c5ff25bd.jpg`. The title is never in it (SEC-5).
 
-Nothing is ever deleted from the outbox, so the folder can hold thumbnails the catalog no longer names, such as a retired movie's. They're harmless.
+A thumbnail never changes under its name. When a movie's picture changes, the new one gets a new name, and `thumb` names the new one. So an app never has to ask whether a thumbnail has changed, and can keep each one for as long as catalog.json names it ([ADR-0019](../../../docs/adr/0019-a-thumbnails-name-changes-with-its-picture.md)). After that the app drops it, so a picture that's been replaced doesn't outlast TMDB's six months ([ADR-0018](../../../docs/adr/0018-a-refresh-fetches-all-of-a-movie-or-changes-none-of-it.md)).
+
+Close Out copies a movie's thumbnail there from the register's `data\thumbs` when the outbox has no file of that name, and writes catalog.json after the thumbnails, so it never names one that isn't there yet. Build Plan 7.2 uploads them in the same order. When `data\thumbs` has none for a movie, such as after a restore, catalog.json names the one last written to the outbox for it.
+
+Once the new catalog.json is in place, Close Out deletes every file in the `thumbs` folder that it doesn't name: a movie's earlier picture, a retired movie's, a `.partial` that a crash left, and one from before ADR-0019, named for the TMDB ID alone, such as `578.jpg`. A Close Out that can't write catalog.json deletes nothing, so the last one still has every thumbnail it names. A file that can't be deleted, such as one another program has open, stays until a later Close Out can delete it, so the folder can hold one that catalog.json doesn't name.
 
 ## Versions
 

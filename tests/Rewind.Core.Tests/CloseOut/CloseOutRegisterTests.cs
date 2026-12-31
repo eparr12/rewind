@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Rewind.Core.Catalog;
 using Rewind.Core.Checkout;
@@ -8,6 +10,7 @@ using Rewind.Core.CloseOut;
 using Rewind.Core.Data;
 using Rewind.Core.Devices;
 using Rewind.Core.Members;
+using Rewind.Core.Metadata;
 using Rewind.Core.MovieNights;
 using Rewind.Core.Returns;
 
@@ -32,6 +35,11 @@ public sealed class CloseOutRegisterTests
 
     // A stand-in for an older backup: the copy goes by name and length, and never opens one.
     private static readonly byte[] OlderBackup = [0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x16];
+
+    // Halloween's thumbnail before TMDB changed its poster and after. Each one's name in the outbox ends in the start of
+    // its SHA-256 (ADR-0019).
+    private static readonly byte[] OldThumb = [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x54]; // 9f19ace9...
+    private static readonly byte[] NewThumb = [0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x54]; // 1c4bae4d...
 
     // Real time, not fake: how long a test waits for a Close Out that should be done by then, so one stuck behind
     // another fails the test after 10 seconds instead of hanging the run.
@@ -157,6 +165,27 @@ public sealed class CloseOutRegisterTests
         await closeOut.RunAsync(ct);
 
         Assert.Equal([lastWeek with { ClosedAt = endedAt }, tonight with { ClosedAt = Now(rewind) }], await SavedDaysAsync(rewind, ct));
+    }
+
+    // ADR-0018 and ADR-0019: Halloween's details are half a year old, so the TMDB refresh that comes after a Close Out
+    // fetches it again, and TMDB has a new poster for it. The next Close Out's catalog names the new picture, and the old
+    // one leaves the outbox.
+    [Fact]
+    public async Task RunAsync_AfterTheTmdbRefreshBroughtANewPoster_NamesTheNewPictureAndDeletesTheOld()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddStaleHalloweenAsync(rewind, ct);
+        using var closeOut = CloseOutFor(rewind);
+        await closeOut.RunAsync(ct);
+        var before = await ThumbInTheCatalogAsync(rewind, ct);
+        Assert.Equal(new TmdbRefreshReport(1, 1), await RefreshFromTmdbAsync(rewind, ct));
+
+        await closeOut.RunAsync(ct);
+
+        Assert.Equal(("thumbs/948-9f19ace9.jpg", "thumbs/948-1c4bae4d.jpg"), (before, await ThumbInTheCatalogAsync(rewind, ct)));
+        Assert.Equal(["948-1c4bae4d.jpg"], Directory.GetFiles(Path.Combine(rewind.Paths.Outbox, "thumbs")).Select(file => Path.GetFileName(file)));
     }
 
     // GEN-7: a file stands where the backups folder goes, so the backup can't be made, on Windows or on Linux. The
@@ -618,6 +647,46 @@ public sealed class CloseOutRegisterTests
         await using var db = rewind.OpenDb();
         db.Cases.Add(new Case { StoreLabel = Label, Movies = { new Movie { Title = "Halloween", Year = 1978 } } });
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    // Halloween in a case on the shelf, as a fetch half a year ago left it, with its poster at both sizes.
+    private static async Task AddStaleHalloweenAsync(TempRewind rewind, CancellationToken cancellationToken)
+    {
+        var posters = PostersOf(rewind);
+        await posters.SaveAsync(TmdbJson.HalloweenId, PosterSize.Register, [0xFF, 0xD8, 0xFF, 0xE0, 0x03, 0x42], cancellationToken);
+        await posters.SaveAsync(TmdbJson.HalloweenId, PosterSize.Thumb, OldThumb, cancellationToken);
+        var halloween = new Movie
+        {
+            TmdbId = TmdbJson.HalloweenId,
+            Title = "Halloween",
+            PosterFile = Posters.FileNameFor(TmdbJson.HalloweenId),
+            TmdbFetchedAt = Now(rewind).AddMonths(-6),
+        };
+        await using var db = rewind.OpenDb();
+        db.Cases.Add(new Case { StoreLabel = Label, Movies = { halloween } });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    // One run of the TMDB refresh, where TMDB has a new poster for Halloween, at both sizes.
+    private static async Task<TmdbRefreshReport> RefreshFromTmdbAsync(TempRewind rewind, CancellationToken cancellationToken)
+    {
+        using var tmdb = new FakeTmdb();
+        tmdb.AnswerJson(FakeTmdb.MovieFor(TmdbJson.HalloweenId), TmdbJson.Movie());
+        tmdb.AnswerJpeg(FakeTmdb.PosterFor("w342", TmdbJson.HalloweenPoster), [0xFF, 0xD8, 0xFF, 0xE0, 0x13, 0x42]);
+        tmdb.AnswerJpeg(FakeTmdb.PosterFor("w154", TmdbJson.HalloweenPoster), NewThumb);
+        using var http = new HttpClient(tmdb);
+        var client = new TmdbClient(http, Options.Create(new TmdbOptions { AccessToken = "eyJ.test-token.signature" }), NullLogger<TmdbClient>.Instance);
+        var refresh = new TmdbRefresh(client, PostersOf(rewind), rewind.DbFactory, rewind.Time, rewind.Random, NullLogger<TmdbRefresh>.Instance);
+        return await refresh.RunAsync(cancellationToken);
+    }
+
+    private static Posters PostersOf(TempRewind rewind) => new(Options.Create(rewind.Paths), NullLogger<Posters>.Instance);
+
+    // The thumbnail that catalog.json names for its one movie.
+    private static async Task<string?> ThumbInTheCatalogAsync(TempRewind rewind, CancellationToken cancellationToken)
+    {
+        using var catalog = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(rewind.Paths.Outbox, "catalog.json"), cancellationToken));
+        return Assert.Single(catalog.RootElement.GetProperty("movies").EnumerateArray()).GetProperty("thumb").GetString();
     }
 
     // Dad rented Halloween a week ago, on a night that was closed out, so no night is open now. Written straight to the
