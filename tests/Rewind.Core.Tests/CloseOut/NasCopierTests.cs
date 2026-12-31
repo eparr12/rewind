@@ -134,13 +134,13 @@ public sealed class NasCopierTests
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await FillAsync(rewind, ct);
-        var upToDate = UpToDate(rewind);
         await PutAsync(rewind, stray, [0x53], ct);
         var nas = new FakeNas();
 
         await CopierFor(rewind, nas).CopyAsync(ct);
 
-        Assert.Equal(upToDate, nas.Files);
+        // The calls, and not what's there at the end: a picture that catalog.json doesn't name would be gone again by then.
+        Assert.Equal([.. EveryCall[..9], "dispose"], nas.Calls);
     }
 
     // ADR-0019's leftovers all go from catalog/thumbs: a plain picture, a replaced one, a retired movie's, one with the
