@@ -41,6 +41,14 @@ public static class RewindCoreServices
         services.AddOptions<RewindPaths>()
             .Bind(configuration.GetSection(RewindPaths.SectionName))
             .Validate(paths => Path.IsPathFullyQualified(paths.Root), "Paths:Root must be a full path, such as C:\\Rewind.")
+            // The root's folder on the backup drive has its name, so a second Rewind would share the store's (ADR-0022).
+            // Every rule runs, whatever the ones before it found, so this one leaves a root that isn't a full path to the
+            // one above.
+            .Validate(
+                paths => !Path.IsPathFullyQualified(paths.Root)
+                    || RewindPaths.IsRegisterRoot(paths.Root)
+                    || !string.Equals(paths.RootName, RewindPaths.DefaultRootName, StringComparison.OrdinalIgnoreCase),
+                "Paths:Root can't be named Rewind unless it's C:\\Rewind, so a test's backups never mix with the store's on the backup drive. Use another name, such as C:\\RewindDev.")
             .ValidateOnStart(); // NET-11
 
         services.AddSingleton(TimeProvider.System); // NET-8

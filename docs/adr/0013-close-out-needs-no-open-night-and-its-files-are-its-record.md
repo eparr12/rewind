@@ -1,6 +1,6 @@
 # ADR-0013: Close Out needs no open night, and its files are its record
 
-- **Status:** Accepted
+- **Status:** Accepted, but ADR-0022 decides when a drive has a backup
 - **Date:** 2026-11-16
 - **Author:** Ethan
 

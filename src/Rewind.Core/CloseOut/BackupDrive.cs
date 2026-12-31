@@ -10,7 +10,8 @@ namespace Rewind.Core.CloseOut;
 /// second home off the register. The backup drive is any drive with REWIND-BACKUP.txt in its top folder, so Rewind
 /// never writes to a random flash drive. The register's own disk is never one, marker or not, since a copy there isn't
 /// a second copy. The backup drive keeps every backup: nothing on it is ever deleted, apart from an unfinished copy of
-/// Rewind's own, and a file with a backup's name is only ever replaced by that backup.
+/// Rewind's own, and a file with a backup's name is only ever replaced by that backup, and only by a longer one
+/// (ADR-0022).
 /// </summary>
 public sealed partial class BackupDrive(
     Backups backups,
@@ -26,15 +27,16 @@ public sealed partial class BackupDrive(
     /// <summary>
     /// Copies each backup a backup drive doesn't have yet to its folder for the root folder: E:\Rewind\backups for the
     /// register's C:\Rewind, and E:\RewindDev\backups for a test folder such as C:\RewindDev, so a test's backups
-    /// never sit among the store's. A drive has a backup when it has a file of its name and length, so one made on a
-    /// night the drive wasn't plugged in goes the next time it is, and a file of its name and another length is
-    /// replaced. Each copy is written whole under another name and then renamed, so a drive pulled out partway
-    /// through holds nothing that looks like a backup. With more than one backup drive, each gets what it's missing.
-    /// A missing drive, or one that can't be written to, is an answer, not an exception (NET-12, GEN-7), and the log
-    /// has a warning. A cancel throws. So does a backup that the register's own disk can't read, such as one another
-    /// program has open, since that's no fault of a drive's: the call throws what the read threw, such as an
-    /// <see cref="IOException"/> or an <see cref="UnauthorizedAccessException"/>, and doesn't log it, so the caller
-    /// logs it once (OBS-4).
+    /// never sit among the store's. A drive has a backup when it has a file of its name that's no shorter than the
+    /// register's. So one made on a night the drive wasn't plugged in goes the next time it is, and one that was cut
+    /// short on the drive goes again. One of the register's that a failing disk has cut short never replaces the
+    /// drive's: the log has a warning each time instead, with both lengths (ADR-0022). Each copy is written whole under
+    /// another name and then renamed, so a drive pulled out partway through holds nothing that looks like a backup. With
+    /// more than one backup drive, each gets what it's missing. A missing drive, or one that can't be written to, is an
+    /// answer, not an exception (NET-12, GEN-7), and the log has a warning. A cancel throws. So does a backup that the
+    /// register's own disk can't read, such as one another program has open, since that's no fault of a drive's: the
+    /// call throws what the read threw, such as an <see cref="IOException"/> or an
+    /// <see cref="UnauthorizedAccessException"/>, and doesn't log it, so the caller logs it once (OBS-4).
     /// </summary>
     public Task<DriveCopy> CopyAsync(CancellationToken cancellationToken) =>
         // On the thread pool: a USB hard drive that's asked whether it's ready can take seconds to spin up, and the
@@ -90,7 +92,7 @@ public sealed partial class BackupDrive(
         foreach (var backup in newestFirst)
         {
             var copy = Path.Combine(folder, Path.GetFileName(backup));
-            if (IsOnDrive(backup, copy))
+            if (IsOnDrive(drive, backup, copy))
             {
                 continue;
             }
@@ -118,13 +120,9 @@ public sealed partial class BackupDrive(
     private bool HoldsTheRoot(string drive) =>
         Path.GetFullPath(_paths.Root).StartsWith(Path.GetFullPath(drive), StringComparison.OrdinalIgnoreCase);
 
-    // The root folder's own name, then the backups folder's, as on the register: E:\Rewind\backups for C:\Rewind, and
-    // for C:\Rewind\ too.
+    // The root folder's own name, then the backups folder's, as on the register: E:\Rewind\backups for C:\Rewind.
     private string FolderOn(string drive) =>
-        Path.Combine(
-            drive,
-            Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_paths.Root))),
-            Path.GetFileName(_paths.Backups));
+        Path.Combine(drive, _paths.RootName, Path.GetFileName(_paths.Backups));
 
     private void LogOutcome(string drive, int copied, Exception? failure)
     {
@@ -143,12 +141,26 @@ public sealed partial class BackupDrive(
         }
     }
 
-    // The drive has the backup when it has a file of the backup's name and length. A drive that's been pulled out
-    // answers that it hasn't, rather than throwing.
-    private static bool IsOnDrive(string backup, string copy)
+    // The drive has the backup when it has a file of the backup's name that's no shorter than the register's. Rewind
+    // never changes a backup once it's made, so when two lengths differ, the shorter file has lost something. If that's
+    // the drive's, such as a copy made by hand that a full drive cut short, the register's replaces it. If it's the
+    // register's, as on a failing disk, the drive's may be the last good one, so it stays, and the log says so
+    // (ADR-0022). A drive that's been pulled out answers that it hasn't, rather than throwing.
+    private bool IsOnDrive(string drive, string backup, string copy)
     {
         var onDrive = new FileInfo(copy);
-        return onDrive.Exists && onDrive.Length == new FileInfo(backup).Length;
+        if (!onDrive.Exists)
+        {
+            return false;
+        }
+
+        var here = new FileInfo(backup).Length;
+        if (here < onDrive.Length)
+        {
+            LogShorterHere(logger, onDrive.Name, here, onDrive.Length, drive);
+        }
+
+        return here <= onDrive.Length;
     }
 
     // Information (OBS-3): a Close Out step, and where the backups went.
@@ -164,4 +176,9 @@ public sealed partial class BackupDrive(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't write to the backup drive {Drive}, which may be full, read-only or pulled out, so it may still be missing backups")]
     private static partial void LogUnwritable(ILogger logger, Exception exception, string drive);
+
+    // Warning (OBS-3): handled, since the longer one stays, but only a person can tell which of the two is whole.
+    // NasCopier has the same one for the NAS.
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{File} is {Here} bytes on the register and {There} on the backup drive {Drive}, so one of the two isn't as Rewind made it. The longer one stays. If nobody has opened either, the register's disk may be failing")]
+    private static partial void LogShorterHere(ILogger logger, string file, long here, long there, string drive);
 }

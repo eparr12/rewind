@@ -591,6 +591,35 @@ public sealed class CloseOutRegisterTests
         Assert.Equal(await File.ReadAllBytesAsync(catalog, ct), nas.Files["catalog/catalog.json"]);
     }
 
+    // ADR-0022: last week's backup reached the drive and the NAS, and has been emptied on the register since, as on a
+    // failing disk. Both copies stay whole, with one warning from each, and neither has failed, so everything worked.
+    [Fact]
+    public async Task RunAsync_BackupDamagedOnTheRegister_KeepsBothCopiesWholeWithAWarningFromEach()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var drive = rewind.Drives.PlugInBackupDrive("E");
+        var nas = new FakeNas();
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: nas);
+        await PutBackupAsync(rewind, LastWeek, ct);
+        await closeOut.RunAsync(ct);
+        await File.WriteAllBytesAsync(Path.Combine(rewind.Paths.Backups, LastWeek), [], ct);
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal(OlderBackup, await File.ReadAllBytesAsync(Path.Combine(drive, Path.GetFileName(rewind.Paths.Root), "backups", LastWeek), ct));
+        Assert.Equal(OlderBackup, nas.Files[$"backups/{LastWeek}"]);
+        Assert.True(report.EverythingWorked);
+        Assert.Equal(
+            [
+                (nameof(BackupDrive), LogLevel.Warning, $"{LastWeek} is 0 bytes on the register and 7 on the backup drive {drive}, so one of the two isn't as Rewind made it. The longer one stays. If nobody has opened either, the register's disk may be failing"),
+                (nameof(NasCopier), LogLevel.Warning, $"{LastWeek} is 0 bytes on the register and 7 on the NAS, so one of the two isn't as Rewind made it. The longer one stays. If nobody has opened either, the register's disk may be failing"),
+            ],
+            logs.WarningsAndUp());
+    }
+
     // Build Plan 7.2's Done when, with a real SFTP server: a Close Out with the NAS on, one with it unplugged, and one with
     // it back. The second says so and leaves the first as the last on record, and the third sends both nights' backups.
     [Fact]

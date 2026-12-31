@@ -90,54 +90,64 @@ public sealed class NasCopierTests
         await using var rewind = new TempRewind();
         await FillAsync(rewind, ct);
         var nas = new FakeNas();
+        var log = new ListLogger<NasCopier>();
         foreach (var (path, ours) in UpToDate(rewind))
         {
             nas.Files[path] = new byte[ours.Length];
         }
 
-        var copy = await CopierFor(rewind, nas).CopyAsync(ct);
+        var copy = await CopierFor(rewind, nas, log).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 0, 0), copy);
         Assert.Equal(OnlyTheCatalog, nas.Calls);
+        Assert.Equal([LogLevel.Information], log.Entries.Select(entry => entry.Level));
     }
 
-    // Such as the empty file that a power cut soon after a put can leave on the NAS.
+    // Such as the empty file that a power cut soon after a put can leave on the NAS. Ours are whole, so there's nothing for
+    // anyone to put right, and the log has no warning.
     [Fact]
-    public async Task CopyAsync_ShorterFilesOnTheNas_AreReplaced()
+    public async Task CopyAsync_ShorterFilesOnTheNas_AreReplacedWithoutAWarning()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await FillAsync(rewind, ct);
         var nas = new FakeNas();
+        var log = new ListLogger<NasCopier>();
         foreach (var (path, ours) in UpToDate(rewind))
         {
             nas.Files[path] = new byte[ours.Length - 1];
         }
 
-        var copy = await CopierFor(rewind, nas).CopyAsync(ct);
+        var copy = await CopierFor(rewind, nas, log).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 2, 2), copy);
         Assert.Equal(UpToDate(rewind), nas.Files);
+        Assert.Equal([LogLevel.Information], log.Entries.Select(entry => entry.Level));
     }
 
     // Neither a backup nor the picture under a name ever changes, so here it's ours that have lost a byte, as on a failing
-    // disk. The NAS's may be the last good ones, so they stay. catalog.json does change, so it goes whatever its length.
+    // disk. The NAS's may be the last good ones, so they stay, and the log has one warning for each (ADR-0022). catalog.json
+    // does change, so it goes whatever its length.
     [Fact]
-    public async Task CopyAsync_LongerFilesOnTheNas_AreLeftAlone()
+    public async Task CopyAsync_LongerFilesOnTheNas_AreLeftAloneWithAWarningForEach()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await FillAsync(rewind, ct);
         var nas = new FakeNas();
+        var log = new ListLogger<NasCopier>();
         foreach (var (path, ours) in UpToDate(rewind))
         {
             nas.Files[path] = new byte[ours.Length + 1];
         }
 
-        var copy = await CopierFor(rewind, nas).CopyAsync(ct);
+        var copy = await CopierFor(rewind, nas, log).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 0, 0), copy);
         Assert.Equal(OnlyTheCatalog, nas.Calls);
+        Assert.Equal(
+            [ShorterHere(Tonight, 7, 8), ShorterHere(LastWeek, 8, 9), ShorterHere(Halloween, 6, 7), ShorterHere(Jaws, 5, 6)],
+            log.Entries.Where(entry => entry.Level >= LogLevel.Warning).Select(entry => (entry.Level, entry.Message)));
     }
 
     // SEC-2: only what catalog.json names ever reaches the phones. The outbox has a picture that it doesn't name, one that
@@ -423,15 +433,22 @@ public sealed class NasCopierTests
         Assert.Empty(log.Entries);
     }
 
-    // Such as one deleted from the outbox by hand. The catalog that names it never goes.
-    [Fact]
-    public async Task CopyAsync_NamedThumbnailNotInTheOutbox_ThrowsAndSendsNoCatalog()
+    // Such as one deleted from the outbox by hand. The catalog that names it never goes. The picture before it still does,
+    // since each is looked at only once the one before it has gone, even with one of its name on the NAS to compare it with.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyAsync_NamedThumbnailNotInTheOutbox_ThrowsAndSendsNoCatalog(bool onTheNas)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
         await FillAsync(rewind, ct);
         File.Delete(OnRegister(rewind, $"outbox/thumbs/{Jaws}"));
         var nas = NasWithPlainPictures();
+        if (onTheNas)
+        {
+            nas.Files[$"catalog/thumbs/{Jaws}"] = [0x05];
+        }
 
         await Assert.ThrowsAsync<FileNotFoundException>(() => CopierFor(rewind, nas).CopyAsync(ct));
 
@@ -599,6 +616,10 @@ public sealed class NasCopierTests
 
     private static PhoneCatalog CatalogFor(TempRewind rewind, IDbContextFactory<RewindDb> dbFactory) =>
         new(dbFactory, Options.Create(rewind.Paths), rewind.Time, NullLogger<PhoneCatalog>.Instance);
+
+    // The warning for a file that's longer on the NAS than here, word for word.
+    private static (LogLevel Level, string Message) ShorterHere(string file, int here, int onNas) =>
+        (LogLevel.Warning, $"{file} is {here} bytes on the register and {onNas} on the NAS, so one of the two isn't as Rewind made it. The longer one stays. If nobody has opened either, the register's disk may be failing");
 
     private static void CancelAt(int place, int call, CancellationTokenSource cancel)
     {

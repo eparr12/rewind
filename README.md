@@ -17,7 +17,7 @@ dotnet run --project src/Rewind.Register
 
 That's a Debug build, made for trying Rewind without the counter hardware: the scan simulator sits above the status bar (see [Barcode scanner](#barcode-scanner)), and the Store Manager screen (F5) has a Diagnostics panel for trying sounds, dialogs and crashes. Intake (F4) also needs TMDB's token; see [TMDB](#tmdb).
 
-Rewind keeps its database, backups and logs under one folder: `C:\Rewind`, or the full path in the `Paths__Root` environment variable. `C:\Rewind` is the register's own folder, with the store's real data, so a Debug build refuses it: without `Paths__Root`, it says "Rewind can't start" and closes. Set `Paths__Root` in the same window as `dotnet run`. Visual Studio's Run button sees it only if Visual Studio was started from that window, such as with `devenv Rewind.slnx` in a Developer PowerShell.
+Rewind keeps its database, backups and logs under one folder: `C:\Rewind`, or the full path in the `Paths__Root` environment variable. `C:\Rewind` is the register's own folder, with the store's real data, so a Debug build refuses it: without `Paths__Root`, it says "Rewind can't start" and closes. No build starts on another folder named `Rewind`, in any capitals, such as `D:\Rewind`: its backups would go into the store's own folder on [the backup drive](#the-backup-drive) ([ADR-0022](docs/adr/0022-the-longer-copy-of-a-backup-stays.md)). Set `Paths__Root` in the same window as `dotnet run`. Visual Studio's Run button sees it only if Visual Studio was started from that window, such as with `devenv Rewind.slnx` in a Developer PowerShell.
 
 While Rewind is open, the PC doesn't go to sleep by itself: Rewind keeps the speakers awake, so no sound comes late ([ADR-0017](docs/adr/0017-sounds-mix-into-one-open-output.md)).
 
@@ -206,9 +206,11 @@ In File Explorer, turn on **File name extensions** under **View** first. Otherwi
 
 Close Out copies each backup the drive doesn't have yet into a folder named for the register's root folder: `E:\Rewind\backups` for `C:\Rewind`. So a night without the drive is made up the next time it's plugged in at Close Out, as long as the register still has those backups: a drive that's away for more than 30 misses the oldest. With two backup drives, each gets every backup.
 
+The drive has a backup when it has a file of that name that's no shorter than the register's ([ADR-0022](docs/adr/0022-the-longer-copy-of-a-backup-stays.md)). So a copy that was cut short there is replaced, and one that a failing disk has cut short on the register never replaces the drive's good copy. The log then has a warning at each Close Out until someone puts it right: see [If a backup and its copy differ](#if-a-backup-and-its-copy-differ).
+
 Rewind never deletes a backup from the drive, so one day it fills up. From then on, the checklist says Rewind couldn't copy to the backup drive. Move the oldest backups somewhere safe, or mark a new drive. On the drive, a file whose name ends in `.partial` is a copy cut short, such as by pulling the drive out. It isn't a whole backup, so never restore it: the next Close Out with the drive writes that backup again while the register still has it, and you can delete the `.partial`.
 
-To try it in a Debug build on `C:\RewindDev`, press F5, then **Close Out Register** and Enter. With no backup drive, the checklist says to plug it in, and `C:\RewindDev\backups` and `C:\RewindDev\outbox` have the night's files. A marked drive gets them in `E:\RewindDev\backups`, named for the test folder, so a test's backups never sit among the store's. Never name a test folder `Rewind`, wherever it is: its backups would go to `E:\Rewind\backups` with the store's, and one made in the same minute as a store backup, with another length, would replace the store's copy there until the store's next Close Out.
+To try it in a Debug build on `C:\RewindDev`, press F5, then **Close Out Register** and Enter. With no backup drive, the checklist says to plug it in, and `C:\RewindDev\backups` and `C:\RewindDev\outbox` have the night's files. A marked drive gets them in `E:\RewindDev\backups`, named for the test folder, so a test's backups never sit among the store's.
 
 ### The NAS
 
@@ -256,7 +258,7 @@ A NAS that's off holds the checklist up for 5 seconds, and one that goes silent 
 
 The status bar shows the day of the last copy that put everything on the NAS, such as **Last NAS copy: Fri, Oct 23**. That's dark red once it's more than 14 days ago, and so is **No NAS copy yet** ([ADR-0021](docs/adr/0021-the-last-nas-copys-time-is-a-file-in-the-outbox.md)). The register keeps the time in `C:\Rewind\outbox\last-nas-copy.txt`, which never goes to the NAS.
 
-Rewind reads no file back from the NAS. One that has the right name and is no shorter than the register's counts as there. So to mend one with the wrong bytes, delete it on the NAS, and the next copy sends it again, as long as the register still has it.
+Rewind reads no file back from the NAS. One that has the right name and is no shorter than the register's counts as there. So to mend one with the wrong bytes, delete it on the NAS, and the next copy sends it again, as long as the register still has it. When the register's is the shorter one, the log has the same warning as for the backup drive, for a thumbnail too: see [If a backup and its copy differ](#if-a-backup-and-its-copy-differ).
 
 Only `C:\Rewind` copies to the store's NAS. In any other folder, `Host` has to be this PC, as `127.0.0.1`, `::1` or `localhost`, or Rewind doesn't start. So a test never puts its catalog on the family's phones, even with a copy of the store's `secrets.json`.
 
@@ -470,7 +472,7 @@ The zip includes `appsettings.json`, so a setting changed by hand on the registe
 
 Rewind backs up the database at every Close Out, and before it applies a migration, to `C:\Rewind\backups`, in a file named for the local time, such as `rewind-2026-10-23-2215.db`, or `rewind-2026-10-23-2215-2.db` for a second backup in the same minute. The backup drive has a copy of each in its `Rewind\backups` folder, the ones older than the register's newest 30 included (see [Close Out](#close-out)). Once [the NAS](#the-nas) is set up, it keeps a copy of each too, in `/srv/rewind/backups`, for when the PC and the drive are both gone. In `C:\Rewind\backups`, a file whose name ends in `.partial`, such as `rewind-2026-10-23-2215.db.partial`, is what's left of a backup that a crash or a power cut stopped partway, and SQLite's `rewind-2026-10-23-2215.db.partial-journal` can sit beside it. Neither is a whole copy, so never restore one. Rewind leaves them alone, and you can delete them.
 
-Never open or change a backup where it sits, on the register, the drive or the NAS: copy it somewhere else first, and open the copy. A program that opens a database can write to it, and a backup whose length changes on the register replaces the drive's copy at the next Close Out. Only a longer one replaces the NAS's copy ([ADR-0020](docs/adr/0020-the-nas-gets-what-its-missing-and-the-catalog-last.md)), so that's safe from a backup that has been cut short here, but not from one that has grown.
+Never open or change a backup where it sits, on the register, the drive or the NAS: copy it somewhere else first, and open the copy. A program that opens a database can write to it, and a backup that has grown on the register replaces the copies on the drive and the NAS at the next Close Out. One that has been cut short replaces neither ([ADR-0022](docs/adr/0022-the-longer-copy-of-a-backup-stays.md)).
 
 To go back to a backup:
 
@@ -482,3 +484,21 @@ To go back to a backup:
 Anything entered after the backup was made isn't in it, but the moved files still have it. An older release may not work with a database that a newer one has migrated, so going back a release also means restoring the backup made just before that migration.
 
 Backups don't hold the movies' posters. On a new PC they download again by themselves, from a minute after Rewind starts, once it has TMDB's token and the internet (see [TMDB](#tmdb)).
+
+### If a backup and its copy differ
+
+When a backup is shorter on the register than on the drive or the NAS, the log has a warning, such as "rewind-2026-10-16-2215.db is 0 bytes on the register and 720896 on the NAS, so one of the two isn't as Rewind made it". The longer one stays. The checklist doesn't show it, since the copying itself worked, and the warning comes back at each Close Out until you put it right:
+
+1. Copy both files somewhere else, into two folders, since they have the same name. On the NAS that takes `sudo`.
+2. Open each copy in the SQLite shell, which step 2 of [If a migration was interrupted](#if-a-migration-was-interrupted) says where to get, and ask it both of these:
+
+   ```
+   PRAGMA integrity_check;
+   SELECT COUNT(*) FROM Movies;
+   ```
+
+   A good one answers `ok`, and then how many movies it has. A bad one has another answer to at least one of them: an emptied file still says `ok` to the first.
+3. Delete the bad one where it sits, or the register's when both are good. When it's the drive's or the NAS's, the next Close Out copies the register's there again. When it's the register's, put the good one in its place: a drive or a NAS that was given the bad one gets the good one at the next Close Out.
+4. When the register's was the bad one and nobody has opened it, its disk may be failing. Check the disk's health, such as with `Get-PhysicalDisk` in PowerShell, which should say `Healthy`. A failing disk can still say that, so replace it if this happens again.
+
+A thumbnail on the NAS, such as `948-2368c0e9.jpg`, can have the warning too. The register's is in `C:\Rewind\outbox\thumbs`. Open copies of both as pictures, and delete the bad one: the next Close Out puts a good one there.
