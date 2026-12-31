@@ -7,6 +7,7 @@
 @inject ILabelSheets Sheets
 @inject ICloseOutRegister CloseOut
 @inject ErrorHub Errors
+@inject TimeProvider Time
 @inject IJSRuntime JS
 
 @* F5 Store Manager, in Windows 98 tabs. Printing prints sheets of numbered store labels and member cards
@@ -17,8 +18,9 @@
    it again is pressing Print the menu again. Members keeps the family's members, Prices the rental price
    and the late fee, and Snacks the concession bar's snacks and drinks (Build Plan 3.1). Shelves keeps the
    seasonal shelves (Build Plan 4.2). Under the tabs, Close Out Register closes the night, backs up, writes
-   the phone catalog and copies the backups to the backup drive, then shows a checklist of what that came
-   to (Build Plan 3.5, ADR-0013), and Shut Down closes Rewind. *@
+   the phone catalog, copies the backups to the backup drive, and copies them and the catalog to the NAS,
+   then shows a checklist of what that came to (Build Plan 3.5 and 7.2, ADR-0013), and Shut Down closes
+   Rewind. *@
 @if (_sheet is { } sheet)
 {
     @* tabindex="-1": a click on the sheet keeps the keyboard here, so Esc still works. *@
@@ -404,9 +406,9 @@ else
         ? "Printing the concession menu..."
         : "The concession menu. Didn't print, or jammed? Press Done, then Print the menu again.";
 
-    // ARCH-5: one call to Core, which closes the night, backs up, writes the phone catalog and copies the backups
-    // to the backup drive (ADR-0013), then the checklist of what that came to. Close Out doesn't shut Rewind
-    // down: the clerk presses Shut Down next.
+    // ARCH-5: one call to Core, which closes the night, backs up, writes the phone catalog, copies the backups to
+    // the backup drive, and copies them and the catalog to the NAS (ADR-0013), then the checklist of what that
+    // came to. Close Out doesn't shut Rewind down: the clerk presses Shut Down next.
     private async Task CloseOutAsync()
     {
         if (Busy)
@@ -428,16 +430,17 @@ else
         }
 
         StateHasChanged(); // drawn first, so the buttons behind the checklist aren't left disabled
-        await Dialogs.ShowAsync(CloseOutChecklist.For(report));
+        await Dialogs.ShowAsync(CloseOutChecklist.For(report, Time.LocalTimeZone));
         _focusCloseOut = true;
     }
 
     // What Close Out came to, or null once the clerk has left the screen. Leaving cancels Close Out only until
     // the night is closed, and nothing has happened by then, so that goes nowhere. From then on the report comes
     // back anyway (NET-7), with no screen to show its checklist on (ADR-0011): the log has it, and the status
-    // bar shows the new backup. What Core throws while the screen is open goes on to its ErrorBoundary. Once the
-    // clerk has left, that went with the screen, and Blazor would hand the failure to the shell's ErrorBoundary,
-    // which would close the screen the clerk went to (#83), so it goes to ErrorHub instead (UI-11).
+    // bar shows the new backup and the new NAS copy. What Core throws while the screen is open goes on to its
+    // ErrorBoundary. Once the clerk has left, that went with the screen, and Blazor would hand the failure to the
+    // shell's ErrorBoundary, which would close the screen the clerk went to (#83), so it goes to ErrorHub instead
+    // (UI-11).
     private async Task<CloseOutReport?> RunCloseOutAsync(CancellationToken closing)
     {
         _closingOut = true;

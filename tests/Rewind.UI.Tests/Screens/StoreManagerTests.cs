@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Rewind.Core.CloseOut;
 using Rewind.Core.Concessions;
 using Rewind.Core.Devices;
@@ -27,6 +28,7 @@ public sealed class StoreManagerTests : BunitContext
     private readonly FakeLabelSheets _sheets = new();
     private readonly FakeCloseOutRegister _closeOut = new();
     private readonly ListLogger<ErrorHub> _errorLog = new();
+    private readonly FakeTimeProvider _time = new();
     private readonly DialogService _dialogs;
     private readonly BunitJSModuleInterop _keyboard;
 
@@ -45,6 +47,7 @@ public sealed class StoreManagerTests : BunitContext
         Services.AddSingleton<IDisplayShelves>(new FakeDisplayShelves()); // for the Shelves tab
         Services.AddSingleton<IScanner>(new FakeScanner());
         Services.AddSingleton(new ErrorHub(_errorLog));
+        Services.AddSingleton<TimeProvider>(_time);
 
         // A sheet opens the print window through keyboard.js (UI-9). Each test that prints sets up how
         // the window answers, so a print nobody expected fails the test.
@@ -328,7 +331,9 @@ public sealed class StoreManagerTests : BunitContext
             BusinessDayClosingStatus.NothingOpen,
             "rewind-2026-10-23-2340.db",
             120,
-            new DriveCopy(DriveCopyStatus.NothingToCopy, 0, [@"E:\"], []));
+            new DriveCopy(DriveCopyStatus.NothingToCopy, 0, [@"E:\"], []),
+            new NasCopy(NasCopyStatus.Copied, 1, 0),
+            new NasCopyAge(new DateTime(2026, 10, 24, 3, 40, 0, DateTimeKind.Utc), IsLate: false));
         _closeOut.Running = Task.FromResult(report);
         var cut = Render<StoreManager>();
         var press = PressCloseOutAsync(cut);
@@ -338,10 +343,32 @@ public sealed class StoreManagerTests : BunitContext
         var shown = _dialogs.Current;
         await AnswerAsync(cut, ok: true);
         await press;
-        var checklist = CloseOutChecklist.For(report);
+        var checklist = CloseOutChecklist.For(report, _time.LocalTimeZone);
         Assert.Equal((checklist.Message, checklist.Icon, false), (shown?.Message, shown?.Icon, shown?.CanCancel));
         Assert.Equal(checklist.Checklist, shown?.Checklist);
         Assert.Equal(1, _closeOut.Runs);
+    }
+
+    // DATA-8: the last NAS copy's day is the register's own. This register is 11 hours behind UTC, farther west than any
+    // PC that runs the tests, so the day can only be from the clock the screen was given. In UTC it's Saturday already.
+    [Fact]
+    public async Task CloseOutRegister_NasDidntAnswer_GivesTheLastCopysDayByTheRegistersClock()
+    {
+        _time.SetLocalTimeZone(TimeZoneInfo.CreateCustomTimeZone("Far west", TimeSpan.FromHours(-11), "Far west", "Far west"));
+        _closeOut.Running = Task.FromResult(FakeCloseOutRegister.EverythingWorked with
+        {
+            NasCopy = new NasCopy(NasCopyStatus.NoAnswer, 0, 0),
+            LastNasCopy = new NasCopyAge(new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc), IsLate: false),
+        });
+        var cut = Render<StoreManager>();
+        var press = PressCloseOutAsync(cut);
+
+        await AnswerAsync(cut, ok: true);
+
+        var line = _dialogs.Current?.Checklist[^1].Words;
+        await AnswerAsync(cut, ok: true);
+        await press;
+        Assert.Equal("The NAS didn't answer. The last full copy was Fri,\u00A0Dec\u00A018. There's nothing to do: the next Close Out catches up.", line);
     }
 
     // While Core answers, the line says so, and every button is off, Shut Down included, so nobody shuts Rewind down

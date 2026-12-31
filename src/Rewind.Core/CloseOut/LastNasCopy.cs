@@ -11,8 +11,7 @@ namespace Rewind.Core.CloseOut;
 /// (ADR-0021). The file holds that one time, in UTC to the second, such as 2026-10-24T02:15:00Z. Close Out records each
 /// copy with <see cref="RecordAsync"/>, and the status bar reads the last as <see cref="ILastNasCopy"/>. The file never
 /// leaves the register: of the outbox, only catalog.json and the thumbnails it names go to the NAS, and
-/// <see cref="PhoneCatalog"/> tidies only the thumbs folder. Nothing records a copy until Close Out makes one (Build
-/// Plan 7.2).
+/// <see cref="PhoneCatalog"/> tidies only the thumbs folder.
 /// </summary>
 public sealed partial class LastNasCopy(
     IOptions<NasOptions> nas,

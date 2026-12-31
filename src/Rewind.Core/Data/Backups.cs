@@ -15,7 +15,7 @@ namespace Rewind.Core.Data;
 /// </summary>
 public sealed partial class Backups(IOptions<RewindPaths> options, TimeProvider time, ILogger<Backups> logger) : ILastBackup
 {
-    /// <summary>How many backups the register keeps (GEN-4). The backup drive keeps every one.</summary>
+    /// <summary>How many backups the register keeps (GEN-4). The backup drive and the NAS keep every one.</summary>
     public const int Kept = 30;
 
     private const string StampFormat = "yyyy-MM-dd-HHmm";

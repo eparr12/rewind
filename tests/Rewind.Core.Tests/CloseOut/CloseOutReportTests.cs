@@ -5,8 +5,14 @@ namespace Rewind.Core.Tests.CloseOut;
 
 public sealed class CloseOutReportTests
 {
-    // Every step done, with the copy answering Copied.
-    private static readonly CloseOutReport Done = new(BusinessDayClosingStatus.Closed, "rewind-2026-10-23-2215.db", 1, CopyThat(DriveCopyStatus.Copied));
+    // Every step done, with both copies answering Copied.
+    private static readonly CloseOutReport Done = new(
+        BusinessDayClosingStatus.Closed,
+        "rewind-2026-10-23-2215.db",
+        1,
+        CopyThat(DriveCopyStatus.Copied),
+        new NasCopy(NasCopyStatus.Copied, 1, 0),
+        new NasCopyAge(new DateTime(2026, 10, 24, 2, 15, 0, DateTimeKind.Utc), IsLate: false));
 
     // The one place the checklist reads whether everything worked: each backup drive has every backup after Copied or
     // NothingToCopy, and doesn't after the other two.
@@ -43,6 +49,31 @@ public sealed class CloseOutReportTests
     public void EverythingWorked_CopyStoppedPartway_IsFalse()
     {
         var report = Done with { Copy = null };
+
+        Assert.False(report.EverythingWorked);
+    }
+
+    // The NAS has everything after Copied, and there's none to miss anything when it isn't set up. After any other answer
+    // it's behind.
+    [Theory]
+    [InlineData(NasCopyStatus.Copied, true)]
+    [InlineData(NasCopyStatus.NotSetUp, true)]
+    [InlineData(NasCopyStatus.NoAnswer, false)]
+    [InlineData(NasCopyStatus.NotOurNas, false)]
+    [InlineData(NasCopyStatus.NotLetIn, false)]
+    [InlineData(NasCopyStatus.StoppedPartway, false)]
+    public void EverythingWorked_RestDone_GoesByWhatTheNasCopyAnswered(NasCopyStatus status, bool worked)
+    {
+        var report = Done with { NasCopy = new NasCopy(status, 0, 0) };
+
+        Assert.Equal(worked, report.EverythingWorked);
+    }
+
+    // The copy stopped on a failure that wasn't the NAS's, so the NAS may still be missing something.
+    [Fact]
+    public void EverythingWorked_NasCopyThrew_IsFalse()
+    {
+        var report = Done with { NasCopy = null };
 
         Assert.False(report.EverythingWorked);
     }

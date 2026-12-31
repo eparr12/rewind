@@ -43,7 +43,8 @@ internal sealed class TestNas : IAsyncDisposable
     /// <summary>
     /// Starts one that lets the register's key in. The key is made for it, where Rewind looks for it. The host key is an
     /// Ed25519 one, as our NAS's is, unless the test asks for a server with an RSA key alone. A limit is
-    /// <see cref="NoRoom"/> or <see cref="FewOpenFiles"/>.
+    /// <see cref="NoRoom"/> or <see cref="FewOpenFiles"/>. Started again once it's stopped, it's the same NAS plugged back
+    /// in, with the same keys and files, but on another port.
     /// </summary>
     public static async Task<TestNas> StartAsync(RewindPaths paths, CancellationToken cancellationToken, bool rsaOnly = false, string? limit = null)
     {
@@ -124,6 +125,11 @@ internal sealed class TestNas : IAsyncDisposable
 
     private static async Task MakeKeyAsync(string type, string folder, string name, CancellationToken cancellationToken)
     {
+        if (File.Exists(Path.Combine(folder, name)))
+        {
+            return; // made when this NAS was first started
+        }
+
         Directory.CreateDirectory(folder);
         using var keygen = Process.Start("ssh-keygen", ["-q", "-t", type, "-N", "", "-f", Path.Combine(folder, name)]);
         await keygen.WaitForExitAsync(cancellationToken);

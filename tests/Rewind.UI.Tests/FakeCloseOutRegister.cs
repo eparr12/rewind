@@ -13,13 +13,15 @@ internal sealed class FakeCloseOutRegister : ICloseOutRegister
 {
     /// <summary>
     /// A movie night closed, its backup saved, a catalog of 120 movies written, and that backup copied to the backup
-    /// drive E:\, which had the rest.
+    /// drive E:\, which had the rest. No NAS is set up, as in the store's settings until the Store Manager adds one.
     /// </summary>
     public static readonly CloseOutReport EverythingWorked = new(
         BusinessDayClosingStatus.Closed,
         "rewind-2026-10-23-2215.db",
         120,
-        new DriveCopy(DriveCopyStatus.Copied, 1, [@"E:\"], []));
+        new DriveCopy(DriveCopyStatus.Copied, 1, [@"E:\"], []),
+        new NasCopy(NasCopyStatus.NotSetUp, 0, 0),
+        LastNasCopy: null);
 
     /// <summary>The same night with no backup drive plugged in: the Build Plan's "a missing USB drive".</summary>
     public static readonly CloseOutReport NoDrive = EverythingWorked with { Copy = new DriveCopy(DriveCopyStatus.NoDrive, 0, [], []) };
