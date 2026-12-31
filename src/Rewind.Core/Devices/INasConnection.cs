@@ -8,8 +8,8 @@ namespace Rewind.Core.Devices;
 public interface INasConnection : IAsyncDisposable
 {
     /// <summary>
-    /// The files in a folder with their lengths, in no order, and none of the folders in it. A file whose name ends in
-    /// .partial was cut short.
+    /// The files in a folder with their lengths, in no order, and none of the folders or links in it. A file whose name
+    /// ends in .partial was cut short.
     /// </summary>
     Task<IReadOnlyList<NasFile>> ListFilesAsync(string folder, CancellationToken cancellationToken);
 
@@ -24,4 +24,12 @@ public interface INasConnection : IAsyncDisposable
     /// <param name="path">Where it goes on the NAS, such as backups/rewind-2026-10-23-2215.db. Its folder must be there.</param>
     /// <param name="cancellationToken">Cancels the put.</param>
     Task PutAsync(string file, string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes a file on the NAS. One that isn't there is refused. For a link, the file it points to goes, wherever that
+    /// is, so delete only what <see cref="ListFilesAsync"/> lists, which leaves links out.
+    /// </summary>
+    /// <param name="path">The file on the NAS, such as catalog/thumbs/948-9f86d081.jpg.</param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    Task DeleteAsync(string path, CancellationToken cancellationToken);
 }

@@ -15,7 +15,8 @@ public sealed class NasOptions
 
     /// <summary>
     /// The NAS's name or address, such as 192.0.2.10. Empty until the Store Manager sets it up, which is allowed: only
-    /// the copy to the NAS needs one (GEN-7).
+    /// the copy to the NAS needs one (GEN-7). With Paths:Root anywhere but C:\Rewind it has to be this PC, so a test never
+    /// copies to the store's NAS (ADR-0020).
     /// </summary>
     public string Host { get; set; } = "";
 
@@ -28,11 +29,17 @@ public sealed class NasOptions
     /// <summary>The port the NAS's SFTP server listens on.</summary>
     public int Port { get; set; } = 22;
 
-    /// <summary>The NAS's account for Rewind, which can only put files in its own folder (SEC-3).</summary>
+    /// <summary>The NAS's account for Rewind, which is SFTP-only and locked into its own folder (SEC-3).</summary>
     public string User { get; set; } = "rewind-upload";
 
     /// <summary>Whether there's a NAS to connect to. The other settings only matter when there is.</summary>
     public bool IsSetUp => !string.IsNullOrWhiteSpace(Host);
+
+    /// <summary>
+    /// Whether the host is this PC, where tools/test-nas.sh runs a NAS to test against: 127.0.0.1, ::1 or localhost, and
+    /// no other way of writing it.
+    /// </summary>
+    public bool IsThisPc => Host is "127.0.0.1" or "::1" || string.Equals(Host, "localhost", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether this could be a host key's fingerprint: 43 characters of base64, with no "SHA256:" in front. Whether it's

@@ -20,6 +20,9 @@ public sealed class SftpNasTests : IDisposable
     // The most one piece of a file takes on its way: 32 KB, and what SSH puts around it.
     private const long OnePiece = 33 * 1024;
 
+    // Enough for one of the two requests a delete takes, at about 160 bytes each, and too little for both.
+    private const long OneRequest = 240;
+
     private readonly RewindPaths _paths = new() { Root = Path.Combine(Path.GetTempPath(), $"rewind-test-{Guid.NewGuid():N}") };
     private readonly ListLogger<SftpNas> _log = new();
 
@@ -246,19 +249,25 @@ public sealed class SftpNasTests : IDisposable
         await connecting.WaitAsync(TooLong, ct);
     }
 
-    // The same for the calls on the connection.
+    // The same for the calls on the connection. The NAS has gone silent, so each hands back while it still waits. An answer
+    // that was quick enough to be in by then would leave nothing to come back.
     [Fact]
-    public async Task PutAndListAsync_FromTheScreensThread_NeverComeBackToIt()
+    public async Task PutListAndDeleteAsync_FromTheScreensThread_NeverComeBackToIt()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
-        await using var connection = await ConnectAsync(nas.Settings, ct);
+        using var cable = new NasCable(nas.Settings);
+        await using var connection = await ConnectAsync(nas.Settings, ct, ShortWait);
         var file = await WriteFileAsync(100, ct);
+        cable.Pull();
 
         var putting = new RendererThread().Start(() => connection.PutAsync(file, "backups/tonight.db", ct));
-        await putting.WaitAsync(TooLong, ct);
         var listing = new RendererThread().Start(() => connection.ListFilesAsync("backups", ct));
-        await listing.WaitAsync(TooLong, ct);
+        var deleting = new RendererThread().Start(() => connection.DeleteAsync("backups/tonight.db", ct));
+
+        await Assert.ThrowsAsync<NasException>(() => putting.WaitAsync(TooLong, ct));
+        await Assert.ThrowsAsync<NasException>(() => listing.WaitAsync(TooLong, ct));
+        await Assert.ThrowsAsync<NasException>(() => deleting.WaitAsync(TooLong, ct));
     }
 
     // The NAS's own log has each connection's end.
@@ -390,14 +399,16 @@ public sealed class SftpNasTests : IDisposable
             () => connection.PutAsync(Path.Combine(_paths.Root, "missing.db"), "backups/tonight.db", ct));
     }
 
+    // A link is left out, since a delete goes through one to the file it points to.
     [Fact]
-    public async Task ListFilesAsync_FilesAndAFolder_ListsTheFilesWithTheirLengths()
+    public async Task ListFilesAsync_FilesAFolderAndALink_ListsTheFilesWithTheirLengths()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct); // its catalog folder has thumbs in it
         await using var connection = await ConnectAsync(nas.Settings, ct);
         await File.WriteAllBytesAsync(Path.Combine(nas.Files, "catalog", "catalog.json"), new byte[1234], ct);
         await File.WriteAllBytesAsync(Path.Combine(nas.Files, "catalog", "empty.txt"), [], ct);
+        File.CreateSymbolicLink(Path.Combine(nas.Files, "catalog", "link.txt"), "empty.txt");
 
         var files = await connection.ListFilesAsync("catalog", ct);
 
@@ -490,6 +501,87 @@ public sealed class SftpNasTests : IDisposable
         await cancel.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => putting.WaitAsync(TooLong, ct));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_FileOnTheNas_DeletesThatOneAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+        var thumbs = Path.Combine(nas.Files, "catalog", "thumbs");
+        await File.WriteAllBytesAsync(Path.Combine(thumbs, "948.jpg"), [], ct);
+        await File.WriteAllBytesAsync(Path.Combine(thumbs, "948-2368c0e9.jpg"), [], ct);
+
+        await connection.DeleteAsync("catalog/thumbs/948.jpg", ct);
+
+        Assert.Equal([Path.Combine(thumbs, "948-2368c0e9.jpg")], Directory.EnumerateFileSystemEntries(thumbs));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_FileThatIsntThere_ThrowsNasException()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+
+        var failure = await Assert.ThrowsAsync<NasException>(() => connection.DeleteAsync("catalog/thumbs/948.jpg", ct));
+
+        Assert.Equal("The NAS didn't delete catalog/thumbs/948.jpg.", failure.Message);
+    }
+
+    // Why a list leaves links out: SSH.NET asks the NAS where the path leads, and deletes what's there. The link stays, and
+    // then points to nothing.
+    [Fact]
+    public async Task DeleteAsync_Link_DeletesTheFileItPointsTo()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+        var page = Path.Combine(nas.Files, "catalog", "index.html");
+        await File.WriteAllBytesAsync(page, [], ct);
+        var link = File.CreateSymbolicLink(Path.Combine(nas.Files, "catalog", "thumbs", "948.jpg"), page);
+
+        await connection.DeleteAsync("catalog/thumbs/948.jpg", ct);
+
+        Assert.False(File.Exists(page));
+        Assert.Equal([link.FullName], Directory.EnumerateFileSystemEntries(Path.Combine(nas.Files, "catalog", "thumbs")));
+    }
+
+    // SSH.NET asks the NAS where the file is, and then to delete it. Whichever gets no answer, that's the one wait. The file
+    // is there, so a delete that got through would throw nothing.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(OneRequest)]
+    public async Task DeleteAsync_NasGoesSilent_ThrowsOnceTheLimitIsUp(long sentFirst)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        using var cable = new NasCable(nas.Settings);
+        await using var connection = await ConnectAsync(nas.Settings, ct, ShortWait);
+        await File.WriteAllBytesAsync(Path.Combine(nas.Files, "catalog", "thumbs", "948.jpg"), [], ct);
+        cable.Pull(after: sentFirst);
+
+        await Assert.ThrowsAsync<NasException>(() => connection.DeleteAsync("catalog/thumbs/948.jpg", ct).WaitAsync(TooLong, ct));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(OneRequest)]
+    public async Task DeleteAsync_CancelledWhileItWaits_ThrowsAtOnce(long sentFirst)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct);
+        using var cable = new NasCable(nas.Settings);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cable.Pull(after: sentFirst);
+
+        var deleting = connection.DeleteAsync("catalog/thumbs/948.jpg", cancel.Token);
+        await cable.Pulled.WaitAsync(TooLong, ct);
+        await cancel.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => deleting.WaitAsync(TooLong, ct));
     }
 
     // A clerk is waiting for the checklist.

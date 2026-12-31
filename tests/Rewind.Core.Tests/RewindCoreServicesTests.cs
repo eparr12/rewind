@@ -302,8 +302,8 @@ public sealed class RewindCoreServicesTests
         Assert.Same(provider.GetRequiredService<ICloseOutRegister>(), provider.GetRequiredService<ICloseOutEvents>());
     }
 
-    // The copy to the NAS will inject it, and a host without it would only fail at closing time. It holds no state, so one
-    // serves every Close Out. Making it reads no key and connects to nothing.
+    // The copy to the NAS injects it. It holds no state, so one serves every copy. Making it reads no key and connects to
+    // nothing.
     [Fact]
     public async Task AddRewindCore_AnyHost_ProvidesOneNas()
     {
@@ -319,6 +319,22 @@ public sealed class RewindCoreServicesTests
 
         Assert.IsType<SftpNas>(nas);
         Assert.Same(nas, provider.GetRequiredService<INas>());
+    }
+
+    // Close Out will inject it, and a host without it would only fail at closing time. It holds no state, so one serves
+    // every Close Out. Making it connects to nothing: only a copy does.
+    [Fact]
+    public async Task AddRewindCore_AnyHost_ProvidesOneNasCopier()
+    {
+        // A full path on Linux too, as for the label sheets above.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRewindCore(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath() })
+            .Build());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Same(provider.GetRequiredService<NasCopier>(), provider.GetRequiredService<NasCopier>());
     }
 
     // The services that use it are singletons, so two scans can reach it at once. A Random of its own wouldn't
