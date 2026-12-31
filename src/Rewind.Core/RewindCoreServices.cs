@@ -31,9 +31,9 @@ public static class RewindCoreServices
     /// prepares it, the sheets of store labels and member cards, whose numbers the database keeps, the members, the
     /// prices, the concession bar's snacks, the seasonal shelves, the business days, the late-fee draws, the checkout
     /// counter, the return desk, the watch history, the movies' posters, the catalog search, the phone catalog's writer,
-    /// the copy to the backup drive with the PC's drives it looks among, Close Out, which runs them, and the connection to
-    /// our NAS with its settings. Call this before adding any other hosted service: hosted services start in the order
-    /// they're added, and everything else needs the database.
+    /// the copy to the backup drive with the PC's drives it looks among, Close Out, which runs them, the connection to
+    /// our NAS with its settings, and when the last copy to it was, for the status bar. Call this before adding any
+    /// other hosted service: hosted services start in the order they're added, and everything else needs the database.
     /// </summary>
     public static IServiceCollection AddRewindCore(this IServiceCollection services, IConfiguration configuration)
     {
@@ -96,6 +96,11 @@ public static class RewindCoreServices
             .ValidateOnStart(); // NET-11
 
         services.AddSingleton<INas, SftpNas>(); // it holds no state: each connection is its caller's
+
+        // One for the whole register, as the backups are: the status bar listens to it for each new copy, so it has to be
+        // the one that Close Out records them with.
+        services.AddSingleton<LastNasCopy>();
+        services.AddSingleton<ILastNasCopy>(provider => provider.GetRequiredService<LastNasCopy>());
         return services;
     }
 
