@@ -2,7 +2,9 @@ using System.Globalization;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Rewind.Core;
+using Rewind.Core.CloseOut;
 using Rewind.Core.Concessions;
 using Rewind.Core.Data;
 using Rewind.Core.Devices;
@@ -22,22 +24,33 @@ public sealed class StatusBarTests : BunitContext
     // 10:15 PM on Friday, October 23, 2026, as a backup made then is named: rewind-2026-10-23-2215.db.
     private static readonly DateTime FridayNight = new(2026, 10, 23, 22, 15, 0);
 
+    // The same moment as Core has a NAS copy's time: in UTC, where it's Saturday already.
+    private static readonly DateTime FridayNightUtc = new(2026, 10, 24, 2, 15, 0, DateTimeKind.Utc);
+
+    private static readonly NasCopyAge NoCopyYet = new(DoneAt: null, IsLate: true);
+
     private readonly FakeScanner _scanner = new();
     private readonly FakeMemberRoster _roster = new();
     private readonly FakeConcessionBar _bar = new();
     private readonly FakeLastBackup _lastBackup = new();
+    private readonly FakeLastNasCopy _lastNasCopy = new();
+    private readonly FakeTimeProvider _time = new();
     private readonly ListLogger<ErrorHub> _errorLog = new();
     private readonly RewindPaths _paths = new();
     private bool _crashed;
 
     public StatusBarTests()
     {
+        // The register's zone, four hours behind UTC.
+        _time.SetLocalTimeZone(TimeZoneInfo.CreateCustomTimeZone("Register", TimeSpan.FromHours(-4), "Register", "Register"));
         var errors = new ErrorHub(_errorLog);
         errors.Crashed += () => _crashed = true;
         Services.AddSingleton<IScanner>(_scanner);
         Services.AddSingleton<IMemberRoster>(_roster);
         Services.AddSingleton<IConcessionBar>(_bar);
         Services.AddSingleton<ILastBackup>(_lastBackup);
+        Services.AddSingleton<ILastNasCopy>(_lastNasCopy);
+        Services.AddSingleton<TimeProvider>(_time);
         Services.AddSingleton(errors);
         Services.AddSingleton(Options.Create(_paths));
     }
@@ -390,21 +403,47 @@ public sealed class StatusBarTests : BunitContext
         Assert.False(_crashed);
     }
 
-    // OBS-6: the last backup's field comes right after the scanner's, before the root a Debug build shows, and
-    // before the first backup it says there's none.
+    // OBS-6: every field the register shows, in order. The last NAS copy comes right after the last backup.
     [Fact]
-    public void Render_NoBackupYet_SaysSoAfterTheScanner()
+    public void Render_OnTheRegister_ShowsEachFieldInOrder()
     {
-        _paths.Root = @"C:\RewindDev";
+        _lastBackup.MadeAt = FridayNight;
+        _lastNasCopy.Age = new(FridayNightUtc, IsLate: false);
 
         var cut = Render<StatusBar>();
 
         Assert.Equal(
-            ["No scan yet", "Scanner missing", "No backup yet", @"Data: C:\RewindDev", "F1 to F5 switch screens", "Be kind, rewind."],
+            ["No scan yet", "Scanner missing", "Last backup: Fri, Oct 23", "Last NAS copy: Fri, Oct 23", "Be kind, rewind."],
             Fields(cut));
     }
 
-    // Written the way Return writes a night: the weekday and the date, as the backup's name gives them.
+    // A test folder's root comes after both, before the motto. A new one has no backup and no NAS copy yet, and the bar
+    // says so.
+    [Fact]
+    public void Render_InANewTestFolder_ShowsItsRootBeforeTheMotto()
+    {
+        _paths.Root = @"C:\RewindDev";
+        _lastNasCopy.Age = NoCopyYet;
+
+        var cut = Render<StatusBar>();
+
+        Assert.Equal(
+            ["No scan yet", "Scanner missing", "No backup yet", "No NAS copy yet", @"Data: C:\RewindDev", "Be kind, rewind."],
+            Fields(cut));
+    }
+
+    // Core answers nothing when the settings name no NAS, as the store's don't yet, and the bar has no field for it.
+    [Fact]
+    public void Render_NoNasSetUp_HasNoFieldForItsCopy()
+    {
+        _lastNasCopy.Age = null;
+
+        var cut = Render<StatusBar>();
+
+        Assert.Equal(["No scan yet", "Scanner missing", "No backup yet", "Be kind, rewind."], Fields(cut));
+    }
+
+    // The weekday and the date, both cut short, as the backup's name gives them.
     [Fact]
     public void Render_BackupMadeFridayNight_ShowsItsDay()
     {
@@ -412,7 +451,7 @@ public sealed class StatusBarTests : BunitContext
 
         var cut = Render<StatusBar>();
 
-        Assert.Equal("Last backup: Friday, October 23", LastBackupField(cut));
+        Assert.Equal("Last backup: Fri, Oct 23", LastBackupField(cut));
     }
 
     // A Close Out at 12:05 AM on Saturday, October 3 makes rewind-2026-10-03-0005.db, so the bar names Saturday,
@@ -424,10 +463,10 @@ public sealed class StatusBarTests : BunitContext
 
         var cut = Render<StatusBar>();
 
-        Assert.Equal("Last backup: Saturday, October 3", LastBackupField(cut));
+        Assert.Equal("Last backup: Sat, Oct 3", LastBackupField(cut));
     }
 
-    // As in Return, the day is in English, as the rest of the bar is, whatever language the PC is set to.
+    // As in Return, a day is in English, as the rest of the bar is, whatever language the PC is set to.
     [Fact]
     public void Render_PcSetToFrench_StillNamesTheDayInEnglish()
     {
@@ -438,7 +477,7 @@ public sealed class StatusBarTests : BunitContext
         {
             var cut = Render<StatusBar>();
 
-            Assert.Equal("Last backup: Friday, October 23", LastBackupField(cut));
+            Assert.Equal("Last backup: Fri, Oct 23", LastBackupField(cut));
         }
         finally
         {
@@ -455,7 +494,7 @@ public sealed class StatusBarTests : BunitContext
 
         await BackUpAsync(cut);
 
-        Assert.Equal("Last backup: Friday, October 23", LastBackupField(cut));
+        Assert.Equal("Last backup: Fri, Oct 23", LastBackupField(cut));
     }
 
     // UI-11: what the read throws goes to ErrorHub even while the bar is open, as a lookup's does, so the shell
@@ -483,7 +522,7 @@ public sealed class StatusBarTests : BunitContext
 
         await BackUpAsync(cut);
 
-        Assert.Equal("Last backup: Friday, October 23", LastBackupField(cut));
+        Assert.Equal("Last backup: Fri, Oct 23", LastBackupField(cut));
     }
 
     // The read as the bar opens goes to ErrorHub too, and the bar still opens, saying no backup yet, as it does
@@ -509,7 +548,7 @@ public sealed class StatusBarTests : BunitContext
         var cut = Render<StatusBar>();
 
         Assert.Null(_lastBackup.ListenerFailure);
-        cut.WaitForAssertion(() => Assert.Equal("Last backup: Friday, October 23", LastBackupField(cut)));
+        cut.WaitForAssertion(() => Assert.Equal("Last backup: Fri, Oct 23", LastBackupField(cut)));
     }
 
     // Leaving stops the listening, as it does for scans.
@@ -540,6 +579,153 @@ public sealed class StatusBarTests : BunitContext
         Assert.False(_crashed);
     }
 
+    // DATA-8: Core's time is in UTC, and the bar gives its day on the register, by the clock's time zone (NET-8), not the
+    // PC's. Eleven hours behind UTC, 10:15 PM on Friday, October 23 is already Saturday in UTC, and on a PC two or more
+    // hours east of there, such as one on US Eastern time.
+    [Fact]
+    public void Render_CopyDoneAfterMidnightUtc_ShowsItsDayOnTheRegister()
+    {
+        _time.SetLocalTimeZone(TimeZoneInfo.CreateCustomTimeZone("Far west", TimeSpan.FromHours(-11), "Far west", "Far west"));
+        _lastNasCopy.Age = new(new DateTime(2026, 10, 24, 9, 15, 0, DateTimeKind.Utc), IsLate: false);
+
+        var cut = Render<StatusBar>();
+
+        Assert.Equal("Last NAS copy: Fri, Oct 23", LastNasCopyField(cut));
+    }
+
+    // Core says what's late, by the class site.css colors dark red. No other field ever has it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Render_CopyLateOrNot_IsRedOnlyWhenLate(bool isLate)
+    {
+        _lastNasCopy.Age = new(FridayNightUtc, isLate);
+
+        var cut = Render<StatusBar>();
+
+        Assert.Equal(
+            isLate ? ["Last NAS copy: Fri, Oct 23"] : [],
+            cut.FindAll(".status-bar-late").Select(field => field.TextContent));
+    }
+
+    // No copy yet is late too, so a NAS that was only just set up shows red until its first Close Out.
+    [Fact]
+    public void Render_NoNasCopyYet_SaysSoInRed()
+    {
+        _lastNasCopy.Age = NoCopyYet;
+
+        var cut = Render<StatusBar>();
+
+        Assert.Equal("No NAS copy yet", cut.Find(".status-bar-late").TextContent);
+    }
+
+    // UI-11: Close Out's copy can end on a background thread, and the bar moves onto its own before it reads. It reads the
+    // last backup again too.
+    [Fact]
+    public async Task Copied_FromAnotherThread_ShowsTheNewCopyAndTheNewBackup()
+    {
+        _lastNasCopy.Age = NoCopyYet;
+        var cut = Render<StatusBar>();
+        _lastNasCopy.Age = new(FridayNightUtc, IsLate: false);
+        _lastBackup.MadeAt = FridayNight;
+
+        await CopyAsync(cut);
+
+        Assert.Equal(
+            ("Last backup: Fri, Oct 23", "Last NAS copy: Fri, Oct 23"),
+            (LastBackupField(cut), LastNasCopyField(cut)));
+    }
+
+    // A Close Out that can't reach the NAS makes its backup all the same, and the bar reads the last copy again on that
+    // news too. So one that has turned late since the bar opened goes red that night, with no restart.
+    [Fact]
+    public async Task BackedUp_LastNasCopyLateByNow_TurnsItRed()
+    {
+        _lastNasCopy.Age = new(FridayNightUtc, IsLate: false);
+        var cut = Render<StatusBar>();
+        _lastNasCopy.Age = new(FridayNightUtc, IsLate: true);
+
+        await BackUpAsync(cut);
+
+        Assert.Equal("Last NAS copy: Fri, Oct 23", cut.Find(".status-bar-late").TextContent);
+    }
+
+    // UI-11: what the read throws goes to ErrorHub, as the last backup's does, and the bar still opens, with no field for
+    // the copy.
+    [Fact]
+    public void Render_NasCopyReadFails_ReportsItAndStillOpens()
+    {
+        _lastNasCopy.Failure = new InvalidOperationException("The read failed.");
+
+        var cut = Render<StatusBar>();
+
+        Assert.True(_crashed);
+        Assert.Equal(["No scan yet", "Scanner missing", "No backup yet", "Be kind, rewind."], Fields(cut));
+    }
+
+    // So does what a later read throws, and the bar stays open, with the copy it showed.
+    [Fact]
+    public async Task Copied_ReadFails_ReportsItAndKeepsTheCopyItShowed()
+    {
+        _lastNasCopy.Age = new(FridayNightUtc, IsLate: false);
+        var cut = Render<StatusBar>();
+        _lastNasCopy.Failure = new InvalidOperationException("The read failed.");
+
+        await CopyAsync(cut);
+
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+        Assert.True(_crashed);
+        Assert.Equal("Last NAS copy: Fri, Oct 23", LastNasCopyField(cut));
+    }
+
+    // Each is read on its own, so a read of the last backup that fails doesn't hide the last NAS copy.
+    [Fact]
+    public void Render_BackupReadFails_StillShowsTheNasCopy()
+    {
+        _lastBackup.Failure = new InvalidOperationException("The read failed.");
+        _lastNasCopy.Age = new(FridayNightUtc, IsLate: false);
+
+        var cut = Render<StatusBar>();
+
+        Assert.Equal("Last NAS copy: Fri, Oct 23", LastNasCopyField(cut));
+    }
+
+    // The bar listens before it reads, as it does for backups, so it hears of a copy recorded while it reads.
+    [Fact]
+    public void Render_BarOpens_ListensForCopiesBeforeItReads()
+    {
+        _ = Render<StatusBar>();
+
+        Assert.Equal((1, false), (_lastNasCopy.Reads, _lastNasCopy.WasReadUnheard));
+    }
+
+    [Fact]
+    public async Task Dispose_BarOpen_StopsListeningForCopies()
+    {
+        _ = Render<StatusBar>();
+
+        await DisposeComponentsAsync();
+
+        Assert.False(_lastNasCopy.IsListenedTo);
+    }
+
+    // A copy recorded just before the status bar closed is heard of afterwards. As for a backup, there's no bar left to
+    // show it, so neither is read again, and nothing is raised, though this read would throw.
+    [Fact]
+    public async Task Dispose_CopyRecordedJustBefore_DoesNothing()
+    {
+        _ = Render<StatusBar>();
+        var heardJustBefore = _lastNasCopy.RaisedBeforeStopping();
+        await DisposeComponentsAsync();
+        _lastNasCopy.Failure = new InvalidOperationException("The read failed.");
+
+        await Task.Run(heardJustBefore, Xunit.TestContext.Current.CancellationToken);
+        await Renderer.Dispatcher.InvokeAsync(() => { }); // queued behind anything the news started
+
+        Assert.Equal((1, 1), (_lastBackup.Reads, _lastNasCopy.Reads)); // the ones as the bar opened
+        Assert.False(_crashed);
+    }
+
     // A scan, as the scanner's thread raises it, then a turn of the bar's own thread, so the bar has
     // handled it before the test looks.
     private async Task ScanAsync(IRenderedComponent<StatusBar> cut, string code, ScanKind kind = ScanKind.MemberCard)
@@ -556,10 +742,20 @@ public sealed class StatusBarTests : BunitContext
         await cut.InvokeAsync(() => { });
     }
 
+    // And of a NAS copy, the same way.
+    private async Task CopyAsync(IRenderedComponent<StatusBar> cut)
+    {
+        await Task.Run(_lastNasCopy.Copy, Xunit.TestContext.Current.CancellationToken);
+        await cut.InvokeAsync(() => { });
+    }
+
     private static string LastScan(IRenderedComponent<StatusBar> cut) => cut.Find(".status-bar-field").TextContent;
 
     // The third field, after the last scan's and the scanner's.
     private static string LastBackupField(IRenderedComponent<StatusBar> cut) => cut.FindAll(".status-bar-field")[2].TextContent;
+
+    // The fourth, right after it, when there's a NAS set up.
+    private static string LastNasCopyField(IRenderedComponent<StatusBar> cut) => cut.FindAll(".status-bar-field")[3].TextContent;
 
     private static List<string> Fields(IRenderedComponent<StatusBar> cut) =>
         [.. cut.FindAll(".status-bar-field").Select(field => field.TextContent)];

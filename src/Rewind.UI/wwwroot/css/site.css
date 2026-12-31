@@ -806,6 +806,12 @@ body {
   margin: 4px 3px;
 }
 
+/* The status bar's last NAS copy once it's late, in Windows 98's dark red. On the bar's silver that reads
+   at 6 to 1, and pure red would at only 2.2 to 1. */
+.status-bar-late {
+  color: #800000;
+}
+
 /* Printing: only the sheet, on one Letter page, with its top left corner at the paper's. */
 @media print {
   /* Left at 100%, the shell would be a page tall, and a pixel more would print a blank second page. */

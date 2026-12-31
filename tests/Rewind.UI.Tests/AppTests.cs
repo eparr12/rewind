@@ -4,8 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Rewind.Core;
 using Rewind.Core.Checkout;
+using Rewind.Core.CloseOut;
 using Rewind.Core.Concessions;
 using Rewind.Core.Data;
 using Rewind.Core.Devices;
@@ -45,6 +47,8 @@ public sealed class AppTests : BunitContext
         Services.AddSingleton<IMemberRoster>(_roster);
         Services.AddSingleton<IConcessionBar>(new FakeConcessionBar());
         Services.AddSingleton<ILastBackup>(new FakeLastBackup());
+        Services.AddSingleton<ILastNasCopy>(new FakeLastNasCopy());
+        Services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         Services.AddSingleton<ICheckoutCounter>(new FakeCheckoutCounter());
         Services.AddSingleton(Options.Create(new RewindPaths()));
 

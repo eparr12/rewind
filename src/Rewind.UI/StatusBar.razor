@@ -2,39 +2,46 @@
 @using System.Globalization
 @using Microsoft.Extensions.Options
 @using Rewind.Core
+@using Rewind.Core.CloseOut
 @using Rewind.Core.Data
 @inject IScanner Scanner
 @inject IMemberRoster Roster
 @inject IConcessionBar Bar
 @inject ILastBackup LastBackup
+@inject ILastNasCopy LastNasCopy
 @inject ErrorHub Errors
 @inject IOptions<RewindPaths> Paths
+@inject TimeProvider Time
 
-@* The last scan, then the health of each optional device as it arrives, and the day of the last backup
-   (OBS-6). Then the root, when it isn't the register's: a Release build started from a window with
-   Paths__Root still set runs movie night on that folder, and nothing else on screen would say so. *@
+@* The last scan, then the health of each optional device as it arrives, and the days of the last backup and
+   of the last NAS copy, once there's a NAS to copy to (OBS-6). Then the root, when it isn't the register's:
+   a Release build started from a window with Paths__Root still set runs movie night on that folder, and
+   nothing else on screen would say so. *@
 <div class="status-bar">
     <p class="status-bar-field">@LastScanText</p>
     <p class="status-bar-field">@ScannerText</p>
     <p class="status-bar-field">@LastBackupText</p>
+    @if (_lastNasCopy is { } lastCopy)
+    {
+        <p class="status-bar-field @(lastCopy.IsLate ? "status-bar-late" : null)">@LastNasCopyText(lastCopy)</p>
+    }
     @if (!RewindPaths.IsRegisterRoot(Paths.Value.Root))
     {
         <p class="status-bar-field">Data: @Paths.Value.Root</p>
     }
-    <p class="status-bar-field">F1 to F5 switch screens</p>
     <p class="status-bar-field">Be kind, rewind.</p>
 </div>
 
 @code {
-    // A day goes by its weekday and date, such as "Friday, October 23", the way Return writes a night,
-    // which holds this format too (GEN-8). A backup can be weeks old when nobody has closed out, and a
-    // weekday alone is right for six days.
-    private const string DayFormat = "dddd, MMMM d";
+    // A day goes by its weekday and date, such as "Fri, Oct 23", both cut short: written out, the longest days
+    // and the longest scan don't fit on one line at zoom 2 in a test folder (UI-8). A backup can be weeks old
+    // when nobody has closed out, and a weekday alone is right for six days.
+    private const string DayFormat = "ddd, MMM d";
 
     // Cancelled when the status bar closes, after an error of its own, when the shell crashes or when
-    // Rewind closes, so a lookup still waiting on the database stops, and news of a backup that comes
-    // afterwards isn't read. The lookup is a fire-and-forget task, so OnScanned catches that (see
-    // StoreManager's _closing).
+    // Rewind closes, so a lookup still waiting on the database stops, and news of a backup or a NAS copy
+    // that comes afterwards isn't read. The lookup is a fire-and-forget task, so OnScanned catches that
+    // (see StoreManager's _closing).
     private readonly CancellationTokenSource _closing = new();
 
     private Scan? _lastScan;
@@ -47,6 +54,10 @@
     // and while no read has worked, as when the first one failed.
     private DateTime? _lastBackup;
 
+    // When the last NAS copy was, and whether that's late. Null when no NAS is set up, and while no read has
+    // worked, as when the first one failed: the bar has no field for it then.
+    private NasCopyAge? _lastNasCopy;
+
     private string LastScanText => _lastScan is null ? "No scan yet" : Describe(_lastScan, _name);
 
     private string ScannerText => Scanner.Status switch
@@ -57,25 +68,25 @@
     };
 
     // The day in the backup's name, as it is: a Close Out past midnight makes a backup named for the next day.
-    private string LastBackupText => _lastBackup is { } madeAt
-        ? $"Last backup: {madeAt.ToString(DayFormat, CultureInfo.InvariantCulture)}"
-        : "No backup yet";
+    private string LastBackupText => _lastBackup is { } madeAt ? $"Last backup: {Day(madeAt)}" : "No backup yet";
 
-    // The bar listens for backups before it reads, so one made while it reads, as Close Out's can be while
-    // a new shell opens, is read again once it's heard of.
+    // The bar listens for backups and NAS copies before it reads, so one made while it reads, as Close Out's
+    // can be while a new shell opens, is read again once it's heard of.
     protected override void OnInitialized()
     {
         Scanner.Scanned += OnScanned;
         Scanner.StatusChanged += OnStatusChanged;
-        LastBackup.BackedUp += OnBackedUp;
-        ReadLastBackup();
+        LastBackup.BackedUp += OnBackedUpOrCopied;
+        LastNasCopy.Copied += OnBackedUpOrCopied;
+        ReadLastBackupAndNasCopy();
     }
 
     public void Dispose()
     {
         Scanner.Scanned -= OnScanned;
         Scanner.StatusChanged -= OnStatusChanged;
-        LastBackup.BackedUp -= OnBackedUp;
+        LastBackup.BackedUp -= OnBackedUpOrCopied;
+        LastNasCopy.Copied -= OnBackedUpOrCopied;
         _closing.Cancel();
         _closing.Dispose();
     }
@@ -107,34 +118,50 @@
     // shape.
     private void OnStatusChanged() => _ = InvokeAsync(StateHasChanged);
 
-    // UI-11: a backup is made on a background thread, so the news moves onto the renderer's first, and the
-    // bar reads the backups folder again there. News of a backup made just before the bar closed reaches
-    // it afterwards, and isn't read: there's no bar left to show it.
-    private void OnBackedUp() => _ = InvokeAsync(() =>
+    // UI-11: a backup is made on a background thread, and a NAS copy can be too, so the news moves onto the
+    // renderer's first, and the bar reads there. It reads both again on news of either, so a Close Out that
+    // couldn't copy still turns an old copy red the same night, by its backup's news. News of one made just
+    // before the bar closed reaches it afterwards, and isn't read: there's no bar left to show it.
+    private void OnBackedUpOrCopied() => _ = InvokeAsync(() =>
     {
         if (_closing.IsCancellationRequested)
         {
             return;
         }
 
-        ReadLastBackup();
+        ReadLastBackupAndNasCopy();
         StateHasChanged();
     });
 
-    // What the read throws goes to ErrorHub, open or not, as a lookup's does (UI-11), and the field keeps
-    // what it showed: the bar's ErrorBoundary would close the bar over one read. Core answers a backups
-    // folder it can't read as no backup (GEN-7), so only the unexpected comes here.
-    private void ReadLastBackup()
+    private void ReadLastBackupAndNasCopy()
+    {
+        TryRead(() => _lastBackup = LastBackup.NewestMadeAt());
+        TryRead(() => _lastNasCopy = LastNasCopy.Read());
+    }
+
+    // Each on its own, so one that throws doesn't keep the other from being read. What it throws goes to
+    // ErrorHub, open or not, as a lookup's does (UI-11), and the field keeps what it showed: the bar's
+    // ErrorBoundary would close the bar over one read. Core answers a backups folder or a copy's record that it
+    // can't read as none (GEN-7), so only the unexpected comes here.
+    private void TryRead(Action read)
     {
         try
         {
-            _lastBackup = LastBackup.NewestMadeAt();
+            read();
         }
         catch (Exception e)
         {
             Errors.ReportFromComponent(nameof(StatusBar), e);
         }
     }
+
+    // The day in the register's own time (DATA-8): by closing time, it's often the next day in UTC.
+    private string LastNasCopyText(NasCopyAge copy) => copy.DoneAt is { } doneAt
+        ? $"Last NAS copy: {Day(TimeZoneInfo.ConvertTimeFromUtc(doneAt, Time.LocalTimeZone))}"
+        : "No NAS copy yet";
+
+    // In English, as the rest of the bar is, whatever language the PC is set to.
+    private static string Day(DateTime time) => time.ToString(DayFormat, CultureInfo.InvariantCulture);
 
     // A scan is drawn with its member's or its snack's name (Build Plan 3.1), in one go. On the register,
     // SQLite has answered by the time the lookup returns, since Microsoft.Data.Sqlite runs async calls

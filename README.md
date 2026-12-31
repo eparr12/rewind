@@ -39,7 +39,7 @@ Rewind reads a USB barcode scanner in serial (COM) mode and finds it by its USB 
 
 Device Manager shows them in the scanner's Properties, on the Details tab under Hardware Ids, as `USB\VID_2DD6&PID_212A`. A scanner with its own USB serial port ignores the baud rate; a USB-to-serial bridge passes it on.
 
-The status bar shows the last scan, with the member's name when it's someone's member card, or the snack's name when it's a snack's code, whether the scanner is ready, missing or busy, and the day of the last backup, such as **Last backup: Friday, October 23**. Busy usually means another program, such as PuTTY, has the port open.
+The status bar shows the last scan, with the member's name when it's someone's member card, or the snack's name when it's a snack's code, whether the scanner is ready, missing or busy, and the day of the last backup, such as **Last backup: Fri, Oct 23**. Busy usually means another program, such as PuTTY, has the port open.
 
 In Debug builds, the row above the status bar is the scan simulator (TEST-5): type what a barcode holds, such as `RV-00042`, and press Enter. It arrives just like a real scan.
 
@@ -179,7 +179,7 @@ When everything worked, every line is ticked, and the checklist plays nothing. W
 
 Each Close Out makes a backup in `C:\Rewind\backups` (see [Restore a backup](#restore-a-backup)). The register keeps its newest 30, and each Close Out deletes the older ones after its copy to the drive, so a backup on its way out reaches a drive that's plugged in. That's 30 backups, not 30 nights: a second Close Out the same night, or the backup Rewind makes before a migration, takes one of the 30 too. The drive keeps every backup it's given.
 
-The status bar shows the day of the newest backup, such as **Last backup: Friday, October 23**, or **No backup yet**. That's the last movie night, or the day after when its Close Out ran past midnight. An older day means a Close Out was skipped, or its backup failed.
+The status bar shows the day of the newest backup, such as **Last backup: Fri, Oct 23**, or **No backup yet**. That's the last movie night, or the day after when its Close Out ran past midnight. An older day means a Close Out was skipped, or its backup failed.
 
 A night nobody closed out ends by itself at the first member card scanned at Checkout more than 16 hours after it opened, such as at the next movie night. That card opens a new night, where each member draws a late-fee card again, and a late fee left unpaid on the old night is never charged ([ADR-0014](docs/adr/0014-a-night-nobody-closed-ends-at-the-next-nights-first-card.md)). Nothing is backed up then: the new night's Close Out backs up both, and the log has a warning that names the night that ended by itself and when it opened (see [Logs](#logs)).
 

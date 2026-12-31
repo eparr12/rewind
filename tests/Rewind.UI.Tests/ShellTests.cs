@@ -75,6 +75,7 @@ public sealed class ShellTests : BunitContext
         Services.AddSingleton<IMemberRoster>(_roster);
         Services.AddSingleton<IConcessionBar>(_bar);
         Services.AddSingleton<ILastBackup>(new FakeLastBackup());
+        Services.AddSingleton<ILastNasCopy>(new FakeLastNasCopy());
         Services.AddSingleton<ICheckoutCounter>(_counter);
         Services.AddSingleton<IReturnDesk>(_desk);
         Services.AddSingleton<ICloseOutRegister>(_closeOut);
