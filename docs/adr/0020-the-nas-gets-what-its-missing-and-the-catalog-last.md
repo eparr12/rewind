@@ -19,7 +19,7 @@ Four things shape the answer:
 
 Each copy works out what the NAS is missing, sends that with `catalog.json` last, and then deletes the thumbnails that `catalog.json` doesn't name.
 
-1. **What's missing is the queue,** as it is for the backup drive (ADR-0013). Each copy lists the NAS's folder and sends what isn't there, so a night the NAS was unplugged catches up by itself. The NAS has a file when it has one of that name and length. The length counts for thumbnails too, though their names already say which picture they are: SSH.NET can't ask the NAS to write through to its disk, so a power cut there soon after a put could leave an empty file under the right name.
+1. **What's missing is the queue,** as it is for the backup drive (ADR-0013). Each copy lists the NAS's folder and sends what isn't there, so a night the NAS was unplugged catches up by itself. The NAS has a file when it has one of that name that's no shorter than ours. Rewind never changes a backup once it's made, and a thumbnail's name changes with its picture (ADR-0019), so when two lengths differ, the shorter file has lost something. If that's the NAS's, ours replaces it: SSH.NET can't ask the NAS to write through to its disk, so a power cut there soon after a put could leave an empty file under the right name. If it's ours, as on a failing disk, the NAS's stays, since that's the one to turn to when the register's and the drive's are gone.
 2. **The order:**
    1. Each of the register's backups that the NAS lacks, newest first, so a NAS that fills up or goes away partway has tonight's.
    2. Each thumbnail that the outbox's `catalog.json` names and the NAS lacks.
@@ -46,9 +46,9 @@ Each copy works out what the NAS is missing, sends that with `catalog.json` last
 
 - **A copy is quick.** Against OpenSSH's server on the same PC, a first night with 30 backups and 50 thumbnails took 0.6 to 0.8 seconds, and a usual one 0.05 to 0.13. Over the network it takes longer.
 - **A NAS that goes silent partway holds Close Out up once,** for about 6 seconds: a wait of five, and a second to hang up. It's 11 when it goes silent during a listing, since SSH.NET waits again to close the folder.
-- **The name is no longer the only question.** ADR-0019 said that "is it there?" would be all the upload has to ask of a thumbnail. Now it's "is it there, at this length?"
-- **A file of the right name and length and the wrong bytes counts as there.** Nothing on the NAS is read back. Delete the file there, and the next copy sends it again.
-- **A backup that has changed on the register since it was copied,** and not kept its length, replaces the NAS's copy, as it does the drive's (ADR-0013). That's the only way a copy can lose a backup that was there.
+- **The name is no longer the only question.** ADR-0019 said that "is it there?" would be all the upload has to ask of a thumbnail. Now it's "is it there, and no shorter than ours?"
+- **A file of the right name and the wrong bytes counts as there,** as long as it's no shorter than ours. Nothing on the NAS is read back. Delete the file there, and the next copy sends it again.
+- **A backup that has grown on the register since it was copied,** such as one opened in a program that writes to it, replaces the NAS's copy. That's the only way a copy can lose a backup that was there. One that has shrunk isn't sent, and the log doesn't say so. On the backup drive, that one still replaces the good copy (ADR-0013), which #145 is there to change.
 - **A NAS that's full gets no new catalog either,** since the backups go first. The phones keep the last one until someone makes room, and each night's log says so.
 - **A NAS that's away for more than 30 backups misses the oldest,** as the backup drive does (ADR-0013). For the same reason, Close Out has to copy to the NAS before it deletes its oldest backups.
 - **An unfinished backup stays on the NAS when the register no longer has that backup.** Only the thumbnails are tidied.

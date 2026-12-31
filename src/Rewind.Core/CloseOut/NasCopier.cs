@@ -30,18 +30,19 @@ public sealed partial class NasCopier(
 
     /// <summary>
     /// Sends the NAS each backup it doesn't have, newest first, then each thumbnail it doesn't have that the outbox's
-    /// catalog.json names, and then catalog.json, every time. The NAS has a file when it has one of its name and length,
-    /// so one a power cut there left empty is sent again. Nothing else in the outbox is ever sent (SEC-2, ADR-0021).
-    /// Each file goes up whole or not at all. Once catalog.json is up the copy is done: nothing hears a cancel from then
-    /// on (NET-7), and each file in the NAS's thumbs folder that catalog.json doesn't name is deleted. The first that
+    /// catalog.json names, and then catalog.json, every time. The NAS has a file when it has one of that name that's no
+    /// shorter than ours. So one that a power cut there left empty is sent again, and one of ours that a failing disk
+    /// has cut short never replaces the NAS's. Nothing else in the outbox is ever sent (SEC-2, ADR-0021). Each file
+    /// goes up whole or not at all. Once catalog.json is up the copy is done: nothing hears a cancel from then on
+    /// (NET-7), and each file in the NAS's thumbs folder that catalog.json doesn't name is deleted. The first that
     /// can't be is logged as a warning, and waits for the next copy with the rest. A NAS that isn't set up, can't be
     /// connected to or stops partway is an answer, not an exception (NET-12, GEN-7), and the log has a warning, except
-    /// for one that isn't set up. The first failure ends the copy, since every call after it could wait just as long for
-    /// the same one. A cancel before catalog.json is up throws. So does a file of ours that can't be read, such as a
-    /// backup another program has open, or an outbox whose catalog.json isn't there or isn't a catalog, since that's no
-    /// fault of the NAS's: the call throws what the read threw, such as an <see cref="IOException"/>, an
-    /// <see cref="UnauthorizedAccessException"/> or a <see cref="JsonException"/>, and doesn't log it, so the caller logs
-    /// it once (OBS-4).
+    /// for one that isn't set up. The first failure ends the copy, since every call after it could wait just as long
+    /// for the same one. A cancel before catalog.json is up throws. So does a file of ours that can't be read, such as
+    /// a backup another program has open, or an outbox whose catalog.json isn't there or isn't a catalog, since that's
+    /// no fault of the NAS's: the call throws what the read threw, such as an <see cref="IOException"/>, an
+    /// <see cref="UnauthorizedAccessException"/> or a <see cref="JsonException"/>, and doesn't log it, so the caller
+    /// logs it once (OBS-4).
     /// </summary>
     public async Task<NasCopy> CopyAsync(CancellationToken cancellationToken)
     {
@@ -87,17 +88,19 @@ public sealed partial class NasCopier(
         return new(NasCopyStatus.Copied, backupsSent, thumbsSent);
     }
 
-    // Which of these files of ours a folder on the NAS doesn't have. The length counts as well as the name: SSH.NET
-    // can't ask the NAS to write through to its disk, so a power cut there soon after a put can leave an empty file under
-    // the right name.
+    // Which of these files of ours a folder on the NAS doesn't have. Rewind never changes a backup once it's made, and a
+    // thumbnail's name changes with its picture, so when two lengths differ, the shorter file has lost something. If
+    // that's the NAS's, ours replaces it: SSH.NET can't ask the NAS to write through to its disk, so a power cut there
+    // soon after a put can leave an empty file under the right name. If it's ours, the NAS's may be the last good one, so
+    // it stays.
     private static async Task<IEnumerable<string>> MissingAsync(
         INasConnection connection,
         string folder,
         IEnumerable<string> files,
         CancellationToken cancellationToken)
     {
-        var there = (await connection.ListFilesAsync(folder, cancellationToken)).ToHashSet();
-        return files.Where(file => !there.Contains(new(Path.GetFileName(file), new FileInfo(file).Length)));
+        var there = (await connection.ListFilesAsync(folder, cancellationToken)).ToDictionary(file => file.Name, file => file.Length);
+        return files.Where(file => !there.TryGetValue(Path.GetFileName(file), out var length) || length < new FileInfo(file).Length);
     }
 
     private static Task PutAsync(INasConnection connection, string file, string folder, CancellationToken cancellationToken) =>

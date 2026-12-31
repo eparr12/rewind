@@ -45,6 +45,10 @@ public sealed class NasCopierTests
         "dispose",
     ];
 
+    // A copy to a NAS that has all the rest.
+    private static readonly string[] OnlyTheCatalog =
+        ["connect", "list backups", "list catalog/thumbs", "put catalog/catalog.json", "list catalog/thumbs", "dispose"];
+
     // SSH.NET waits on the real clock, so this wait is real too, and long enough for a server on this PC to answer in.
     private static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1.5);
 
@@ -94,16 +98,12 @@ public sealed class NasCopierTests
         var copy = await CopierFor(rewind, nas).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 0, 0), copy);
-        Assert.Equal(
-            ["connect", "list backups", "list catalog/thumbs", "put catalog/catalog.json", "list catalog/thumbs", "dispose"],
-            nas.Calls);
+        Assert.Equal(OnlyTheCatalog, nas.Calls);
     }
 
     // Such as the empty file that a power cut soon after a put can leave on the NAS.
-    [Theory]
-    [InlineData(-1)]
-    [InlineData(1)]
-    public async Task CopyAsync_FilesOfOtherLengths_AreReplaced(int longer)
+    [Fact]
+    public async Task CopyAsync_ShorterFilesOnTheNas_AreReplaced()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
@@ -111,13 +111,33 @@ public sealed class NasCopierTests
         var nas = new FakeNas();
         foreach (var (path, ours) in UpToDate(rewind))
         {
-            nas.Files[path] = new byte[ours.Length + longer];
+            nas.Files[path] = new byte[ours.Length - 1];
         }
 
         var copy = await CopierFor(rewind, nas).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 2, 2), copy);
         Assert.Equal(UpToDate(rewind), nas.Files);
+    }
+
+    // Neither a backup nor the picture under a name ever changes, so here it's ours that have lost a byte, as on a failing
+    // disk. The NAS's may be the last good ones, so they stay. catalog.json does change, so it goes whatever its length.
+    [Fact]
+    public async Task CopyAsync_LongerFilesOnTheNas_AreLeftAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await FillAsync(rewind, ct);
+        var nas = new FakeNas();
+        foreach (var (path, ours) in UpToDate(rewind))
+        {
+            nas.Files[path] = new byte[ours.Length + 1];
+        }
+
+        var copy = await CopierFor(rewind, nas).CopyAsync(ct);
+
+        Assert.Equal(new(NasCopyStatus.Copied, 0, 0), copy);
+        Assert.Equal(OnlyTheCatalog, nas.Calls);
     }
 
     // SEC-2: only what catalog.json names ever reaches the phones. The outbox has a picture that it doesn't name, one that
