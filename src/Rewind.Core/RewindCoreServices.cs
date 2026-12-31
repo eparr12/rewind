@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,9 +31,9 @@ public static class RewindCoreServices
     /// prepares it, the sheets of store labels and member cards, whose numbers the database keeps, the members, the
     /// prices, the concession bar's snacks, the seasonal shelves, the business days, the late-fee draws, the checkout
     /// counter, the return desk, the watch history, the movies' posters, the catalog search, the phone catalog's writer,
-    /// the copy to the backup drive with the PC's drives it looks among, and Close Out, which runs them. Call this before
-    /// adding any other hosted service: hosted services start in the order they're added, and everything else needs the
-    /// database.
+    /// the copy to the backup drive with the PC's drives it looks among, Close Out, which runs them, and the connection to
+    /// our NAS with its settings. Call this before adding any other hosted service: hosted services start in the order
+    /// they're added, and everything else needs the database.
     /// </summary>
     public static IServiceCollection AddRewindCore(this IServiceCollection services, IConfiguration configuration)
     {
@@ -85,6 +86,16 @@ public static class RewindCoreServices
         services.AddSingleton<CloseOutRegister>();
         services.AddSingleton<ICloseOutRegister>(provider => provider.GetRequiredService<CloseOutRegister>());
         services.AddSingleton<ICloseOutEvents>(provider => provider.GetRequiredService<CloseOutRegister>());
+
+        // A missing NAS is allowed: only the copy to it needs one (GEN-7). The other settings matter once there's a host.
+        services.AddOptions<NasOptions>()
+            .Bind(configuration.GetSection(NasOptions.SectionName))
+            .Validate(nas => !nas.IsSetUp || NasOptions.IsFingerprint(nas.HostKeySha256), "Nas:HostKeySha256 must be the fingerprint of the NAS's Ed25519 host key: 43 characters of base64, with no \"SHA256:\" in front.")
+            .Validate(nas => !nas.IsSetUp || nas.Port is > 0 and <= IPEndPoint.MaxPort, "Nas:Port must be a port number from 1 to 65535, such as 22.")
+            .Validate(nas => !nas.IsSetUp || !string.IsNullOrWhiteSpace(nas.User), "Nas:User must be the NAS's account for Rewind, such as rewind-upload.")
+            .ValidateOnStart(); // NET-11
+
+        services.AddSingleton<INas, SftpNas>(); // it holds no state: each connection is its caller's
         return services;
     }
 
