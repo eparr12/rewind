@@ -14,7 +14,7 @@ namespace Rewind.Core.CloseOut;
 /// Writes the phone catalog to the outbox at Close Out (Build Plan 3.5): each movie's thumbnail, then
 /// catalog.json, in the format catalog-json.md beside this file sets out (DOC-7, ARCH-8). Then it deletes every
 /// file in the thumbs folder that catalog.json doesn't name (ADR-0019), so the two are what the NAS's catalog
-/// folder will hold. Nothing uploads it until Build Plan 7.2. The catalog holds movies only, never anything
+/// folder will hold once <see cref="NasCopier"/> has run. The catalog holds movies only, never anything
 /// about the family (SEC-2).
 /// </summary>
 public sealed partial class PhoneCatalog(
@@ -23,11 +23,14 @@ public sealed partial class PhoneCatalog(
     TimeProvider time,
     ILogger<PhoneCatalog> logger)
 {
+    /// <summary>The catalog's file name, in the outbox and in the NAS's catalog folder.</summary>
+    public const string CatalogFileName = "catalog.json";
+
+    /// <summary>The folder beside it that holds its thumbnails, in the outbox and in the NAS's catalog folder.</summary>
+    public const string ThumbsFolder = "thumbs";
+
     // catalog-json.md says when it changes. Adding a field never does.
     private const int FormatVersion = 1;
-
-    private const string CatalogFileName = "catalog.json";
-    private const string ThumbsFolder = "thumbs";
 
     // How much of a picture's hash goes in its thumbnail's name: enough to tell one movie's pictures apart,
     // and short enough to read (ADR-0019).
@@ -61,8 +64,8 @@ public sealed partial class PhoneCatalog(
         var thumbs = Path.Combine(_paths.Outbox, ThumbsFolder);
         Directory.CreateDirectory(thumbs);
 
-        // Thumbnails first and then catalog.json, the order Build Plan 7.2 uploads them in. A movie entered by
-        // hand has no TMDB ID, and so no thumbnail.
+        // Thumbnails first and then catalog.json, the order NasCopier sends them in. A movie entered by hand has
+        // no TMDB ID, and so no thumbnail.
         var listed = new List<ListedMovie>(movies.Count);
         foreach (var movie in movies)
         {
@@ -78,6 +81,19 @@ public sealed partial class PhoneCatalog(
         LogWritten(logger, catalog.Movies.Count);
         DeleteUnnamed(thumbs, catalog.Movies); // takes no token: the catalog is written, whatever happens next (NET-7)
         return catalog.Movies.Count;
+    }
+
+    /// <summary>
+    /// The thumbnails that the outbox's catalog.json names, by their file names in its thumbs folder, such as
+    /// 948-9f86d081.jpg. A movie with no picture adds none. A catalog.json that isn't there or can't be read throws
+    /// what the read threw, and one that isn't a catalog throws a <see cref="JsonException"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ReadThumbNamesAsync(CancellationToken cancellationToken)
+    {
+        var json = await File.ReadAllBytesAsync(Path.Combine(_paths.Outbox, CatalogFileName), cancellationToken);
+        var movies = JsonSerializer.Deserialize<CatalogFile>(json, Json)?.Movies
+            ?? throw new JsonException($"The outbox's {CatalogFileName} has no list of movies.");
+        return [.. movies.Select(movie => Path.GetFileName(movie.Thumb)).OfType<string>()];
     }
 
     // DATA-12. The catalog answers "do we already own this?", so a movie whose only case is retired isn't in

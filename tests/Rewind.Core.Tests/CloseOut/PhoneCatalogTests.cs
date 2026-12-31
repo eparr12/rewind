@@ -976,8 +976,7 @@ public sealed class PhoneCatalogTests
         Assert.Null(failure);
     }
 
-    // The outbox has the NAS's catalog folder's shape from the first Close Out, so 7.2 can upload thumbs whatever
-    // the collection holds.
+    // The outbox has the shape of the NAS's catalog folder from the first Close Out, whatever the collection holds.
     [Fact]
     public async Task WriteAsync_NoMovies_WritesAnEmptyCatalogBesideAThumbsFolder()
     {
@@ -989,6 +988,69 @@ public sealed class PhoneCatalogTests
 
         Assert.Equal((0, 0), (written, (await ReadCatalogAsync(rewind, ct)).GetProperty("movies").GetArrayLength()));
         Assert.True(Directory.Exists(InOutbox(rewind, "thumbs")));
+    }
+
+    // The copy to the NAS sends these and no others. Home Movies was entered by hand, so it has no thumbnail and adds no
+    // name, and the picture that no movie has isn't in the catalog.
+    [Fact]
+    public async Task ReadThumbNamesAsync_CatalogWritten_NamesEachMoviesThumbnail()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddInOrderAsync(rewind, ct, new Case { StoreLabel = "RV-00001", Movies = { Halloween(), new() { Title = "Home Movies" }, Jaws() } });
+        await SaveThumbAsync(rewind, JawsId, JawsThumb, ct);
+        await SaveThumbAsync(rewind, HalloweenId, OtherThumb, ct);
+        await CatalogFor(rewind).WriteAsync(ct);
+        await PutInOutboxAsync(rewind, "4232-2368c0e9.jpg", OtherThumb, LongAgo, ct);
+
+        var names = await CatalogFor(rewind).ReadThumbNamesAsync(ct);
+
+        Assert.Equal(["948-2368c0e9.jpg", "578-c5ff25bd.jpg"], names);
+    }
+
+    // Before the first Close Out, or when none could write it. An empty list would say that no thumbnail is named, and the
+    // copy to the NAS deletes those.
+    [Fact]
+    public async Task ReadThumbNamesAsync_NoCatalog_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await PutInOutboxAsync(rewind, "578-c5ff25bd.jpg", JawsThumb, LongAgo, ct);
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => CatalogFor(rewind).ReadThumbNamesAsync(ct));
+    }
+
+    // The same for a file that isn't a catalog, such as one damaged by hand.
+    [Theory]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"version":1,"movies":null}""")]
+    [InlineData("""{"version":1,"movies":[{"title":"Jaws","thumb":"thumbs/578-c5ff25bd.jpg"}""")] // cut short
+    public async Task ReadThumbNamesAsync_NotACatalog_Throws(string text)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        Directory.CreateDirectory(InOutbox(rewind));
+        await File.WriteAllTextAsync(InOutbox(rewind, "catalog.json"), text, ct);
+
+        await Assert.ThrowsAsync<JsonException>(() => CatalogFor(rewind).ReadThumbNamesAsync(ct));
+    }
+
+    // NET-7
+    [Fact]
+    public async Task ReadThumbNamesAsync_CancelledBeforeItStarts_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await CatalogFor(rewind).WriteAsync(ct);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CatalogFor(rewind).ReadThumbNamesAsync(new CancellationToken(canceled: true)));
     }
 
     private static PhoneCatalog CatalogFor(TempRewind rewind, IDbContextFactory<RewindDb>? dbFactory = null, ILogger<PhoneCatalog>? logger = null) =>

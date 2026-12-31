@@ -26,7 +26,7 @@ public sealed class NasOptionsTests
     [Fact]
     public void Start_HostAndFingerprint_IsSetUpWithTheOtherDefaults()
     {
-        var nas = SettingsAfterStarting(new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint });
+        var nas = SettingsAfterStarting(new() { ["Host"] = "127.0.0.1", ["HostKeySha256"] = Fingerprint });
 
         Assert.True(nas.IsSetUp);
         Assert.Equal((22, "rewind-upload"), (nas.Port, nas.User));
@@ -35,9 +35,47 @@ public sealed class NasOptionsTests
     [Fact]
     public void Start_EverySetting_IsRead()
     {
-        var nas = SettingsAfterStarting(new() { ["Host"] = "nas.example", ["HostKeySha256"] = Fingerprint, ["Port"] = "65535", ["User"] = "someone" });
+        var nas = SettingsAfterStarting(new() { ["Host"] = "localhost", ["HostKeySha256"] = Fingerprint, ["Port"] = "65535", ["User"] = "someone" });
 
-        Assert.Equal(("nas.example", Fingerprint, 65535, "someone"), (nas.Host, nas.HostKeySha256, nas.Port, nas.User));
+        Assert.Equal(("localhost", Fingerprint, 65535, "someone"), (nas.Host, nas.HostKeySha256, nas.Port, nas.User));
+    }
+
+    // ADR-0020: the root here is a test folder, whose keys may be a copy of the store's, so its NAS has to be this PC.
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("localhost")]
+    [InlineData("LocalHost")]
+    public void Start_TestFolderAndThisPc_IsAllowed(string host)
+    {
+        var nas = SettingsAfterStarting(new() { ["Host"] = host, ["HostKeySha256"] = Fingerprint });
+
+        Assert.Equal(host, nas.Host);
+    }
+
+    // The last three only start or end the way this PC's do.
+    [Theory]
+    [InlineData("192.0.2.10")]
+    [InlineData("nas.example")]
+    [InlineData("127.0.0.10")]
+    [InlineData("localhost.example")]
+    [InlineData("nas.localhost")]
+    public void Start_TestFolderAndAnotherMachine_IsRefused(string host) =>
+        AssertRefused(
+            new() { ["Host"] = host, ["HostKeySha256"] = Fingerprint },
+            "Nas:Host must be 127.0.0.1, ::1 or localhost when Paths:Root isn't C:\\Rewind, so a test never copies to the store's NAS.");
+
+    // However C:\Rewind is written. Only the settings are checked here, so nothing under it is opened.
+    [Theory]
+    [InlineData(@"C:\Rewind")]
+    [InlineData("c:/rewind/")]
+    public void Start_RegistersFolderAndAnotherMachine_IsAllowed(string root)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), @"Only to Windows is C:\Rewind a full path.");
+
+        var nas = SettingsAfterStarting(new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint }, root);
+
+        Assert.Equal("192.0.2.10", nas.Host);
     }
 
     // SEC-4: without the fingerprint, Rewind couldn't tell our NAS from another machine.
@@ -52,7 +90,7 @@ public sealed class NasOptionsTests
     [InlineData("MadeUp\u00e9For/A+Test/And+Not/Any+Real/NAS+0123")] // a letter, but not one base64 has
     public void Start_NotAFingerprint_IsRefused(string? fingerprint) =>
         AssertRefused(
-            new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = fingerprint },
+            new() { ["Host"] = "127.0.0.1", ["HostKeySha256"] = fingerprint },
             "Nas:HostKeySha256 must be the fingerprint of the NAS's Ed25519 host key: 43 characters of base64, with no \"SHA256:\" in front.");
 
     [Theory]
@@ -60,7 +98,7 @@ public sealed class NasOptionsTests
     [InlineData("65536")]
     public void Start_NotAPort_IsRefused(string port) =>
         AssertRefused(
-            new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint, ["Port"] = port },
+            new() { ["Host"] = "127.0.0.1", ["HostKeySha256"] = Fingerprint, ["Port"] = port },
             "Nas:Port must be a port number from 1 to 65535, such as 22.");
 
     [Theory]
@@ -68,12 +106,12 @@ public sealed class NasOptionsTests
     [InlineData(" ")]
     public void Start_NoUser_IsRefused(string user) =>
         AssertRefused(
-            new() { ["Host"] = "192.0.2.10", ["HostKeySha256"] = Fingerprint, ["User"] = user },
+            new() { ["Host"] = "127.0.0.1", ["HostKeySha256"] = Fingerprint, ["User"] = user },
             "Nas:User must be the NAS's account for Rewind, such as rewind-upload.");
 
-    private static NasOptions SettingsAfterStarting(Dictionary<string, string?> section)
+    private static NasOptions SettingsAfterStarting(Dictionary<string, string?> section, string? root = null)
     {
-        using var provider = RewindWith(section);
+        using var provider = RewindWith(section, root);
         provider.GetRequiredService<IStartupValidator>().Validate();
         return provider.GetRequiredService<IOptions<NasOptions>>().Value;
     }
@@ -88,10 +126,10 @@ public sealed class NasOptionsTests
         Assert.Equal(message, refusal.Message);
     }
 
-    private static ServiceProvider RewindWith(Dictionary<string, string?> section)
+    private static ServiceProvider RewindWith(Dictionary<string, string?> section, string? root = null)
     {
         var settings = section.ToDictionary(setting => $"Nas:{setting.Key}", setting => setting.Value);
-        settings[$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath(); // a full path on Linux too
+        settings[$"{RewindPaths.SectionName}:Root"] = root ?? Path.GetTempPath(); // a full path on Linux too
         var services = new ServiceCollection();
         services.AddRewindCore(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
         return services.BuildServiceProvider();

@@ -150,6 +150,9 @@ public sealed partial class SftpNas(
         public Task PutAsync(string file, string path, CancellationToken cancellationToken) =>
             Task.Run(() => ReadAndUploadAsync(file, path, cancellationToken), cancellationToken);
 
+        public Task DeleteAsync(string path, CancellationToken cancellationToken) =>
+            Task.Run(() => RemoveAsync(path, cancellationToken), cancellationToken);
+
         // SSH.NET says goodbye first, which takes a second with a NAS that no longer answers.
         public ValueTask DisposeAsync() => new(Task.Run(client.Dispose));
 
@@ -204,6 +207,18 @@ public sealed partial class SftpNas(
                 // NAS has its room back once the connection closes.
                 await client.DeleteFileAsync(partial, cancellationToken);
                 throw;
+            }
+        }
+
+        private async Task RemoveAsync(string path, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await client.DeleteFileAsync(path, cancellationToken);
+            }
+            catch (Exception e) when (e is not OperationCanceledException) // as in ListAsync
+            {
+                throw new NasException($"The NAS didn't delete {path}.", e);
             }
         }
     }

@@ -31,9 +31,10 @@ public static class RewindCoreServices
     /// prepares it, the sheets of store labels and member cards, whose numbers the database keeps, the members, the
     /// prices, the concession bar's snacks, the seasonal shelves, the business days, the late-fee draws, the checkout
     /// counter, the return desk, the watch history, the movies' posters, the catalog search, the phone catalog's writer,
-    /// the copy to the backup drive with the PC's drives it looks among, Close Out, which runs them, the connection to
-    /// our NAS with its settings, and when the last copy to it was, for the status bar. Call this before adding any
-    /// other hosted service: hosted services start in the order they're added, and everything else needs the database.
+    /// the copy to the backup drive with the PC's drives it looks among, Close Out, which runs them, the copy to our NAS
+    /// with the connection it goes over and that one's settings, and when the last copy to the NAS was, for the status
+    /// bar. Call this before adding any other hosted service: hosted services start in the order they're added, and
+    /// everything else needs the database.
     /// </summary>
     public static IServiceCollection AddRewindCore(this IServiceCollection services, IConfiguration configuration)
     {
@@ -93,9 +94,16 @@ public static class RewindCoreServices
             .Validate(nas => !nas.IsSetUp || NasOptions.IsFingerprint(nas.HostKeySha256), "Nas:HostKeySha256 must be the fingerprint of the NAS's Ed25519 host key: 43 characters of base64, with no \"SHA256:\" in front.")
             .Validate(nas => !nas.IsSetUp || nas.Port is > 0 and <= IPEndPoint.MaxPort, "Nas:Port must be a port number from 1 to 65535, such as 22.")
             .Validate(nas => !nas.IsSetUp || !string.IsNullOrWhiteSpace(nas.User), "Nas:User must be the NAS's account for Rewind, such as rewind-upload.")
+            // A test folder's keys may be a copy of the store's, and one Close Out there would put the test's catalog on the
+            // family's phones, and its backups among the real ones (ADR-0020).
+            .Validate<IOptions<RewindPaths>>(
+                (nas, paths) => !nas.IsSetUp || nas.IsThisPc || RewindPaths.IsRegisterRoot(paths.Value.Root),
+                "Nas:Host must be 127.0.0.1, ::1 or localhost when Paths:Root isn't C:\\Rewind, so a test never copies to the store's NAS.")
             .ValidateOnStart(); // NET-11
 
-        services.AddSingleton<INas, SftpNas>(); // it holds no state: each connection is its caller's
+        // They hold no state: each connection is its caller's, and each copy makes its own.
+        services.AddSingleton<INas, SftpNas>();
+        services.AddSingleton<NasCopier>();
 
         // One for the whole register, as the backups are: the status bar listens to it for each new copy, so it has to be
         // the one that Close Out records them with.

@@ -25,9 +25,9 @@ public sealed class RewindPaths
     public string Backups => Path.Combine(Root, "backups");
 
     /// <summary>
-    /// The folder Close Out writes the phone catalog to: catalog.json and its thumbs folder, as the
-    /// NAS's catalog folder will hold them once Build Plan 7.2 uploads it there. It also has
-    /// last-nas-copy.txt, which stays on the register (ADR-0021).
+    /// The folder Close Out writes the phone catalog to: catalog.json and its thumbs folder, laid out
+    /// as the NAS's catalog folder is. It also has last-nas-copy.txt, which stays on the register
+    /// (ADR-0021).
     /// </summary>
     public string Outbox => Path.Combine(Root, "outbox");
 
