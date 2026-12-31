@@ -324,8 +324,8 @@ public sealed class SftpNasTests : IDisposable
         Assert.Equal("The NAS didn't take nowhere/tonight.db.", failure.Message);
     }
 
-    // One connection can take hundreds of thumbnails, and a server lets it have only so many files open at once. This one
-    // allows fewer than the test puts, so each has to be closed once it's up.
+    // One connection can take many files, and a server lets it have only so many open at once. This one allows fewer than
+    // the test puts, so each has to be closed once it's up.
     [Fact]
     public async Task PutAsync_MoreFilesThanCanBeOpenAtOnce_PutsThemAll()
     {
