@@ -39,7 +39,7 @@ Rewind reads a USB barcode scanner in serial (COM) mode and finds it by its USB 
 
 Device Manager shows them in the scanner's Properties, on the Details tab under Hardware Ids, as `USB\VID_2DD6&PID_212A`. A scanner with its own USB serial port ignores the baud rate; a USB-to-serial bridge passes it on.
 
-The status bar shows the last scan, with the member's name when it's someone's member card, or the snack's name when it's a snack's code, whether the scanner is ready, missing or busy, and the day of the last backup, such as **Last backup: Fri, Oct 23**. Busy usually means another program, such as PuTTY, has the port open.
+The status bar shows the last scan, with the member's name when it's someone's member card, or the snack's name when it's a snack's code, whether the scanner is ready, missing or busy, the day of the last backup, such as **Last backup: Fri, Oct 23**, and, once [the NAS](#the-nas) is set up, the day of the last copy to it. Busy usually means another program, such as PuTTY, has the port open.
 
 In Debug builds, the row above the status bar is the scan simulator (TEST-5): type what a barcode holds, such as `RV-00042`, and press Enter. It arrives just like a real scan.
 
@@ -159,7 +159,7 @@ Last, watch a movie twice. At Checkout (F1), scan `MEM-001` and `RV-00043`, type
 
 ## Close Out
 
-At closing, the clerk presses **Close Out Register** on the Store Manager screen (F5), then Enter for OK. Rewind closes the movie night, backs up the database, writes the phone catalog to the outbox and copies the backups to the backup drive, then shows a checklist of what that came to ([ADR-0013](docs/adr/0013-close-out-needs-no-open-night-and-its-files-are-its-record.md)). It asks first, since a Close Out by mistake ends the night early, and the next member card opens another, where each member draws a late-fee card again. While it runs, the screen says **Closing out the register...** and its buttons are off, Shut Down included, so nobody shuts Rewind down before the backup is made. Close Out doesn't shut Rewind down: Shut Down is the next button. The [TMDB refresh](#tmdb) starts in the background once Close Out is done. It has no line on the checklist, and it's fine to press Shut Down while it runs: Rewind closes at once, and the next start does the rest.
+At closing, the clerk presses **Close Out Register** on the Store Manager screen (F5), then Enter for OK. Rewind closes the movie night, backs up the database, writes the phone catalog to the outbox and copies the backups to the backup drive. Once [the NAS](#the-nas) is set up, it copies the backups and the catalog there too. Then it shows a checklist of what that came to ([ADR-0013](docs/adr/0013-close-out-needs-no-open-night-and-its-files-are-its-record.md)). It asks first, since a Close Out by mistake ends the night early, and the next member card opens another, where each member draws a late-fee card again. While it runs, the screen says **Closing out the register...** and its buttons are off, Shut Down included, so nobody shuts Rewind down before the backup is made. Close Out doesn't shut Rewind down: Shut Down is the next button. The [TMDB refresh](#tmdb) starts in the background once Close Out is done. It has no line on the checklist, and it's fine to press Shut Down while it runs: Rewind closes at once, and the next start does the rest.
 
 The checklist has a line for each step, in order:
 
@@ -172,18 +172,25 @@ The checklist has a line for each step, in order:
   - "No backup drive is plugged in": plug it in and press Close Out Register again.
   - "Rewind couldn't copy to the backup drive E:\": the drive is full or read-only, or it was pulled out partway. See [The backup drive](#the-backup-drive).
   - "Copying to the backup drive stopped partway": something on the register stopped the copy, such as another program holding a backup open. The newest backup goes first, so tonight's may be on the drive already, and the next Close Out copies whatever the drive is missing.
+- **The NAS,** once it's set up:
+  - "Copied 1 backup and the phone catalog to the NAS."
+  - "Copied the phone catalog to the NAS, which already had every backup": there was no new one to send, as when the night's backup wasn't saved.
+  - "The NAS didn't answer", or "Copying to the NAS stopped partway": as a rule there's nothing to do, since the next Close Out catches up.
+  - "Rewind couldn't be sure it was our NAS, so it copied nothing", or "The NAS didn't let Rewind in": tell the Store Manager, who finds what to do under [The NAS](#the-nas).
 
-When everything worked, every line is ticked, and the checklist plays nothing. When something didn't, it's a warning, with the error chord, and each line without a tick says what to do: plug the drive in, or tell the Store Manager. The log then has a warning that says why (see [Logs](#logs)). Only closing the night can fail a Close Out. Nothing else has happened then, and the error dialog shows instead of the checklist.
+  Without a tick, the line also says when the last full copy was, such as "The last full copy was Fri, Dec 18." When that's more than 14 days ago, or there's been none yet, the line is dark red and always says to tell the Store Manager.
+
+When everything worked, every line is ticked, and the checklist plays nothing. When something didn't, it's a warning, with the error chord, and each line without a tick says what to do: plug the drive in, tell the Store Manager, or nothing, when the next Close Out catches up by itself. The log then has a warning that says why (see [Logs](#logs)). Only closing the night can fail a Close Out. Nothing else has happened then, and the error dialog shows instead of the checklist.
 
 ### Backups and the outbox
 
-Each Close Out makes a backup in `C:\Rewind\backups` (see [Restore a backup](#restore-a-backup)). The register keeps its newest 30, and each Close Out deletes the older ones after its copy to the drive, so a backup on its way out reaches a drive that's plugged in. That's 30 backups, not 30 nights: a second Close Out the same night, or the backup Rewind makes before a migration, takes one of the 30 too. The drive keeps every backup it's given.
+Each Close Out makes a backup in `C:\Rewind\backups` (see [Restore a backup](#restore-a-backup)). The register keeps its newest 30, and each Close Out deletes the older ones after its copies to the drive and the NAS, so a backup on its way out reaches whichever of them is there. That's 30 backups, not 30 nights: a second Close Out the same night, or the backup Rewind makes before a migration, takes one of the 30 too. The drive and the NAS keep every backup they're given.
 
-The status bar shows the day of the newest backup, such as **Last backup: Fri, Oct 23**, or **No backup yet**. That's the last movie night, or the day after when its Close Out ran past midnight. An older day means a Close Out was skipped, or its backup failed.
+The status bar shows the day of the newest backup, such as **Last backup: Fri, Oct 23**, or **No backup yet**. That's the last movie night, or the day after when its Close Out ran past midnight. An older day means a Close Out was skipped, or its backup failed. The day of the last NAS copy is beside it, once [the NAS](#the-nas) is set up.
 
 A night nobody closed out ends by itself at the first member card scanned at Checkout more than 16 hours after it opened, such as at the next movie night. That card opens a new night, where each member draws a late-fee card again, and a late fee left unpaid on the old night is never charged ([ADR-0014](docs/adr/0014-a-night-nobody-closed-ends-at-the-next-nights-first-card.md)). Nothing is backed up then: the new night's Close Out backs up both, and the log has a warning that names the night that ended by itself and when it opened (see [Logs](#logs)).
 
-Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). Nothing reads it yet: the NAS is ready, and Close Out uploads the catalog there for the family's phones once Build Plan 7.2 is built. [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
+Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). From the outbox it goes to [the NAS](#the-nas), once that's set up, for the phone app of Build Plan 7.3. [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
 
 Once the new `catalog.json` is in place, Close Out deletes every file in `outbox\thumbs` that the catalog doesn't name, such as a poster that a TMDB refresh has replaced ([ADR-0019](docs/adr/0019-a-thumbnails-name-changes-with-its-picture.md)). So don't keep anything of your own in that folder.
 
@@ -202,6 +209,74 @@ Close Out copies each backup the drive doesn't have yet into a folder named for 
 Rewind never deletes a backup from the drive, so one day it fills up. From then on, the checklist says Rewind couldn't copy to the backup drive. Move the oldest backups somewhere safe, or mark a new drive. On the drive, a file whose name ends in `.partial` is a copy cut short, such as by pulling the drive out. It isn't a whole backup, so never restore it: the next Close Out with the drive writes that backup again while the register still has it, and you can delete the `.partial`.
 
 To try it in a Debug build on `C:\RewindDev`, press F5, then **Close Out Register** and Enter. With no backup drive, the checklist says to plug it in, and `C:\RewindDev\backups` and `C:\RewindDev\outbox` have the night's files. A marked drive gets them in `E:\RewindDev\backups`, named for the test folder, so a test's backups never sit among the store's. Never name a test folder `Rewind`, wherever it is: its backups would go to `E:\Rewind\backups` with the store's, and one made in the same minute as a store backup, with another length, would replace the store's copy there until the store's next Close Out.
+
+### The NAS
+
+Once our NAS is set up, each Close Out sends it whatever it's missing, over SFTP ([ADR-0020](docs/adr/0020-the-nas-gets-what-its-missing-and-the-catalog-last.md)). So a night with the NAS off is made up at the next Close Out, as long as the register still has those backups: a NAS that's away for more than 30 of them never gets the oldest. It sends, in this order:
+
+1. Each backup the NAS doesn't have, newest first, into its `backups` folder.
+2. Each thumbnail that `catalog.json` names and the NAS doesn't have, into `catalog/thumbs`.
+3. `catalog.json` itself, every time, into `catalog`. It goes last, so a phone never reads one that names a picture the NAS doesn't have.
+
+Then it deletes every file in the NAS's `catalog/thumbs` that `catalog.json` doesn't name, so don't keep anything of your own in that folder. It deletes nothing else there, apart from the start of a file that the NAS refused partway: the NAS keeps every backup.
+
+To set it up, get the NAS ready first, as Build Plan 7.1 says. Then the register needs its private key for the NAS, with no passphrase, in `C:\Rewind\keys\nas`, and the NAS's settings in `C:\Rewind\keys\secrets.json`, beside [TMDB's token](#tmdb):
+
+```json
+{
+  "Tmdb": { "AccessToken": "<token>" },
+  "Nas": {
+    "Host": "192.0.2.10",
+    "HostKeySha256": "MadeUp+For/This+Readme/And+Not/Any+Real/NAS"
+  }
+}
+```
+
+- **`Host`** is the NAS's name or address. With none, there's no NAS: the checklist has no line for it, and the status bar no field.
+- **`HostKeySha256`** is the fingerprint of the NAS's Ed25519 host key, which is how Rewind knows our NAS from any other machine (SEC-4). Read it on the NAS itself, and leave out the `SHA256:` in front of it:
+
+  ```
+  ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+  ```
+
+- **`Port`** and **`User`** go in only when they aren't 22 and `rewind-upload`.
+
+Rewind reads the settings once, as it starts, so restart it after a change. It won't start with one it can't use, such as a fingerprint that still has its `SHA256:`: a message box says why.
+
+When the checklist says to tell the Store Manager about the NAS, the log has a warning with the details (see [Logs](#logs)). What to do goes by how the line starts:
+
+| The line starts | What to do |
+| --- | --- |
+| The NAS didn't answer. | Check that the NAS is on and plugged in, and that `Host` is still its address. |
+| Copying to the NAS stopped partway. | The log says why: the NAS went away or is full, or one of the register's own files couldn't be read, such as a backup another program has open. Put that right, and the next Close Out sends the rest. |
+| Rewind couldn't be sure it was our NAS, so it copied nothing. | Read the fingerprint on the NAS again. If it hasn't changed, another machine may have the NAS's address, so check `Host`. Change `HostKeySha256` only when the NAS has a new key for a reason you know of, such as a reinstall. |
+| The NAS didn't let Rewind in. | Check that `keys\nas` is still there, and that its public half is still on the NAS, where Build Plan 7.1 put it. |
+
+A NAS that's off holds the checklist up for 5 seconds, and one that goes silent partway for about 6, or 11 at worst.
+
+The status bar shows the day of the last copy that put everything on the NAS, such as **Last NAS copy: Fri, Oct 23**. That's dark red once it's more than 14 days ago, and so is **No NAS copy yet** ([ADR-0021](docs/adr/0021-the-last-nas-copys-time-is-a-file-in-the-outbox.md)). The register keeps the time in `C:\Rewind\outbox\last-nas-copy.txt`, which never goes to the NAS.
+
+Rewind reads no file back from the NAS. One that has the right name and is no shorter than the register's counts as there. So to mend one with the wrong bytes, delete it on the NAS, and the next copy sends it again, as long as the register still has it.
+
+Only `C:\Rewind` copies to the store's NAS. In any other folder, `Host` has to be this PC, as `127.0.0.1`, `::1` or `localhost`, or Rewind doesn't start. So a test never puts its catalog on the family's phones, even with a copy of the store's `secrets.json`.
+
+To try a copy in a Debug build on `C:\RewindDev`, run a NAS to test against in WSL, which needs `openssh-server` for it:
+
+1. In PowerShell, make the test folder a key of its own. Press Enter twice, for no passphrase:
+
+   ```
+   New-Item C:\RewindDev\keys -ItemType Directory -Force
+   ssh-keygen -t ed25519 -f C:\RewindDev\keys\nas
+   ```
+
+2. In WSL, from the repo's folder, start the NAS. It prints the `Nas` section for `C:\RewindDev\keys\secrets.json`, which goes inside the file's outer braces, as above. It keeps what it's sent in `~/test-nas/files`:
+
+   ```
+   sh tools/test-nas.sh ~/test-nas 2222 /mnt/c/RewindDev/keys/nas.pub
+   ```
+
+3. Start Rewind, press F5, then **Close Out Register** and Enter. The first copy can take half a minute, which is WSL's network and not Rewind.
+4. Ctrl+C in the NAS's window unplugs it, and the same command brings it back. Ctrl+Z freezes it, so Rewind waits the whole 5 seconds, until `fg` lets it go on.
 
 ## Store Manager
 
@@ -288,6 +363,17 @@ dotnet format --verify-no-changes
 ```
 
 `dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks `keyboard.js` with Node, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one. When a tag is pushed, it first checks that the tag matches Rewind's version. [ci.yml](.github/workflows/ci.yml) has those commands.
+
+The tests that copy to a real SFTP server start OpenSSH's own, with `tools/test-nas.sh`. That takes Linux, so they skip on Windows, and run on CI and in WSL. To run them on this PC:
+
+1. In WSL, install `openssh-server` and `dotnet-sdk-10.0`. Then turn off the server that Ubuntu starts by itself, since the tests start their own:
+
+   ```
+   sudo systemctl disable --now ssh.socket ssh.service
+   ```
+
+2. Clone the repo onto Linux's own disk, such as into `~/rewind`, so its builds don't mix with Windows' in `bin` and `obj`.
+3. Run `dotnet test` there.
 
 To check the label and card sheets without a printer:
 
@@ -382,15 +468,15 @@ The zip includes `appsettings.json`, so a setting changed by hand on the registe
 
 ## Restore a backup
 
-Rewind backs up the database at every Close Out, and before it applies a migration, to `C:\Rewind\backups`, in a file named for the local time, such as `rewind-2026-10-23-2215.db`, or `rewind-2026-10-23-2215-2.db` for a second backup in the same minute. The backup drive has a copy of each in its `Rewind\backups` folder, the ones older than the register's newest 30 included (see [Close Out](#close-out)). In `C:\Rewind\backups`, a file whose name ends in `.partial`, such as `rewind-2026-10-23-2215.db.partial`, is what's left of a backup that a crash or a power cut stopped partway, and SQLite's `rewind-2026-10-23-2215.db.partial-journal` can sit beside it. Neither is a whole copy, so never restore one. Rewind leaves them alone, and you can delete them.
+Rewind backs up the database at every Close Out, and before it applies a migration, to `C:\Rewind\backups`, in a file named for the local time, such as `rewind-2026-10-23-2215.db`, or `rewind-2026-10-23-2215-2.db` for a second backup in the same minute. The backup drive has a copy of each in its `Rewind\backups` folder, the ones older than the register's newest 30 included (see [Close Out](#close-out)). Once [the NAS](#the-nas) is set up, it keeps a copy of each too, in `/srv/rewind/backups`, for when the PC and the drive are both gone. In `C:\Rewind\backups`, a file whose name ends in `.partial`, such as `rewind-2026-10-23-2215.db.partial`, is what's left of a backup that a crash or a power cut stopped partway, and SQLite's `rewind-2026-10-23-2215.db.partial-journal` can sit beside it. Neither is a whole copy, so never restore one. Rewind leaves them alone, and you can delete them.
 
-Never open or change a backup where it sits, on the register or on the drive: copy it somewhere else first, and open the copy. A program that opens a database can write to it, and a backup whose length changes on the register replaces the drive's copy at the next Close Out.
+Never open or change a backup where it sits, on the register, the drive or the NAS: copy it somewhere else first, and open the copy. A program that opens a database can write to it, and a backup whose length changes on the register replaces the drive's copy at the next Close Out. Only a longer one replaces the NAS's copy ([ADR-0020](docs/adr/0020-the-nas-gets-what-its-missing-and-the-catalog-last.md)), so that's safe from a backup that has been cut short here, but not from one that has grown.
 
 To go back to a backup:
 
 1. Shut Rewind down (F5, then Shut Down, then OK). Never copy the database while Rewind runs (DATA-14).
 2. In `C:\Rewind\data`, move `rewind.db` into a new folder, such as `C:\Rewind\data\before-restore`, along with `rewind.db-wal` and `rewind.db-shm` if they're there. Keep the three together: the `-wal` file can hold changes that aren't in `rewind.db` yet, and SQLite would apply a `-wal` left behind to the restored database and corrupt it.
-3. Copy the backup to `C:\Rewind\data\rewind.db`, from `C:\Rewind\backups`, or from the backup drive's `Rewind\backups` folder for a backup the register no longer has, or on a new register.
+3. Copy the backup to `C:\Rewind\data\rewind.db`, from `C:\Rewind\backups`, or from the backup drive's `Rewind\backups` folder for a backup the register no longer has, or on a new register. With no drive either, take it from the NAS's `/srv/rewind/backups`. Only an administrator of the NAS can open that folder, so copy the file out with `sudo`.
 4. Start Rewind. If the backup is from an older release, Rewind backs it up again and migrates it.
 
 Anything entered after the backup was made isn't in it, but the moved files still have it. An older release may not work with a database that a newer one has migrated, so going back a release also means restoring the backup made just before that migration.

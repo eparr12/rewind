@@ -37,7 +37,7 @@
                         {
                             var line = dialog.Checklist[i];
                             var box = $"dialog-check-{_shown}-{i}";
-                            <div class="field-row">
+                            <div class="field-row @(line.Late ? "dialog-checklist-late" : null)">
                                 <input type="checkbox" id="@box" checked="@line.Ticked" tabindex="-1" />
                                 <label for="@box">@line.Words</label>
                             </div>

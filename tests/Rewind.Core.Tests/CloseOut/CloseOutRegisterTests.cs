@@ -13,6 +13,7 @@ using Rewind.Core.Members;
 using Rewind.Core.Metadata;
 using Rewind.Core.MovieNights;
 using Rewind.Core.Returns;
+using Rewind.Core.Tests.Devices;
 
 namespace Rewind.Core.Tests.CloseOut;
 
@@ -31,6 +32,8 @@ public sealed class CloseOutRegisterTests
     private const string BackupWarning = "Close Out couldn't back up the database, so what's changed since the last backup is in none yet; the next Close Out makes a new one";
     private const string CatalogWarning = "Close Out couldn't write the phone catalog, so the outbox keeps the last one written; the next Close Out writes a new one";
     private const string CopyWarning = "Close Out couldn't copy the backups to the backup drive, such as when another program has one of them open on the register; the next Close Out copies whatever the drive is missing";
+    private const string NasCopyWarning = "Close Out couldn't finish the copy to the NAS, such as when another program has a backup open on the register or there's no phone catalog yet; the next Close Out sends whatever the NAS is missing";
+    private const string NotRecordedWarning = "Close Out copied everything to the NAS, but couldn't record when, so the status bar still shows the copy before it, if there was one; the next copy that works is recorded in its place";
     private const string KeepNewestWarning = "Close Out couldn't delete the backups past the newest 30; the next Close Out tries again";
 
     // A stand-in for an older backup: the copy goes by name and length, and never opens one.
@@ -364,6 +367,259 @@ public sealed class CloseOutRegisterTests
         Assert.Equal(Backups.Kept + 1, report.Copy?.Files);
     }
 
+    // Build Plan 7.2: with a NAS set up, it gets tonight's backup and the catalog, and the copy goes on record at the
+    // clock's time. So the report has tonight's as the last one, though none was ever recorded before.
+    [Fact]
+    public async Task RunAsync_NasSetUp_CopiesToItAndRecordsWhen()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await AddCaseAsync(rewind, ct);
+        await rewind.Days().OpenOrCurrentAsync(ct);
+        rewind.Drives.PlugInBackupDrive("E");
+        var nas = new FakeNas();
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: nas);
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((new NasCopy(NasCopyStatus.Copied, 1, 0), new NasCopyAge(Now(rewind), IsLate: false)), (report.NasCopy, report.LastNasCopy));
+        Assert.True(report.EverythingWorked);
+        Assert.Equal([$"backups/{Tonight}", "catalog/catalog.json"], nas.Files.Keys);
+        Assert.Equal("2026-10-24T02:15:00Z", await File.ReadAllTextAsync(LastNasCopyFile(rewind), ct));
+        Assert.Empty(logs.WarningsAndUp());
+    }
+
+    // The store's settings name no NAS until the Store Manager adds one. Until then nothing is sent or recorded, there's
+    // nothing to warn about, and everything still worked.
+    [Fact]
+    public async Task RunAsync_NoNasSetUp_SendsAndRecordsNothingAndEverythingWorked()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        rewind.Drives.PlugInBackupDrive("E");
+        var nas = new FakeNas { Status = NasStatus.NotSetUp };
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: nas);
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((new NasCopy(NasCopyStatus.NotSetUp, 0, 0), null), (report.NasCopy, report.LastNasCopy));
+        Assert.True(report.EverythingWorked);
+        Assert.Equal(["connect"], nas.Calls);
+        Assert.False(Path.Exists(LastNasCopyFile(rewind)));
+        Assert.Empty(logs.WarningsAndUp());
+    }
+
+    // A NAS can hold the checklist up for 11 seconds (ADR-0020), so the backup drive goes first, and has tonight's backup
+    // before Rewind even asks for the NAS.
+    [Fact]
+    public async Task RunAsync_BackupDriveAndNas_CopiesToTheDriveFirst()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var drive = rewind.Drives.PlugInBackupDrive("E");
+        List<string>? onTheDriveByThen = null;
+        using var closeOut = CloseOutFor(rewind, nas: new FakeNas { AfterEach = _ => onTheDriveByThen ??= DriveFiles(rewind, drive) });
+
+        await closeOut.RunAsync(ct);
+
+        Assert.Equal([Tonight], onTheDriveByThen);
+    }
+
+    // The NAS keeps every backup too, so the oldest reaches it before the register deletes it, with no backup drive
+    // plugged in to have it instead.
+    [Fact]
+    public async Task RunAsync_ThirtyFirstBackup_DeletesTheOldestOnceTheNasHasIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
+        var nas = new FakeNas();
+        using var closeOut = CloseOutFor(rewind, nas: nas);
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((Backups.Kept, true, false), KeptOnTheRegister(rewind, oldest));
+        Assert.Contains($"backups/{oldest}", nas.Files.Keys);
+        Assert.Equal(new(NasCopyStatus.Copied, Backups.Kept + 1, 0), report.NasCopy);
+    }
+
+    // GEN-7: a NAS that's off, isn't ours or doesn't let Rewind in is on the report, beside last week's copy, which is
+    // still the last on record. The rest is done, down to deleting the oldest backup. The connection logs why, which this
+    // NAS doesn't, and Close Out never logs it again (OBS-4), so there's no warning here at all. Close Out's own line has
+    // each copy's answer (OBS-3).
+    [Theory]
+    [InlineData(NasStatus.NoAnswer, NasCopyStatus.NoAnswer)]
+    [InlineData(NasStatus.NotOurNas, NasCopyStatus.NotOurNas)]
+    [InlineData(NasStatus.NotLetIn, NasCopyStatus.NotLetIn)]
+    public async Task RunAsync_NasCantBeConnectedTo_ReportsItAndDoesTheRest(NasStatus status, NasCopyStatus answer)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        rewind.Drives.PlugInBackupDrive("E");
+        var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
+        var lastWeeks = await RecordNasCopyAsync(rewind, daysAgo: 7, ct);
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: new FakeNas { Status = status });
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((new NasCopy(answer, 0, 0), new NasCopyAge(lastWeeks, IsLate: false)), (report.NasCopy, report.LastNasCopy));
+        Assert.False(report.EverythingWorked);
+        Assert.Equal((Tonight, 0, DriveCopyStatus.Copied), (report.Backup, report.CatalogMovies, report.Copy?.Status));
+        Assert.Equal((Backups.Kept, true, false), KeptOnTheRegister(rewind, oldest));
+        Assert.Empty(logs.WarningsAndUp());
+        Assert.EndsWith($", copy to the backup drive Copied, copy to the NAS {answer}", Assert.Single(logs.CloseOut.Entries).Message, StringComparison.Ordinal);
+    }
+
+    // GEN-7: the NAS goes away as soon as it's asked what it has. The copy's own warning is the only one, last week's copy
+    // is still the last on record, and the oldest backup is still deleted.
+    [Fact]
+    public async Task RunAsync_NasGoesAwayPartway_ReportsItWithTheCopysOwnWarning()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        rewind.Drives.PlugInBackupDrive("E");
+        var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
+        var lastWeeks = await RecordNasCopyAsync(rewind, daysAgo: 7, ct);
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: new FakeNas { FailsAt = 1 });
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((new NasCopy(NasCopyStatus.StoppedPartway, 0, 0), new NasCopyAge(lastWeeks, IsLate: false)), (report.NasCopy, report.LastNasCopy));
+        Assert.False(report.EverythingWorked);
+        Assert.Equal((Backups.Kept, true, false), KeptOnTheRegister(rewind, oldest));
+        Assert.Equal(
+            [(nameof(NasCopier), LogLevel.Warning, "The copy to the NAS stopped partway: backups 0, thumbnails 0; the next copy sends whatever the NAS is still missing")],
+            logs.WarningsAndUp());
+    }
+
+    // GEN-7: no catalog.json was ever written, since a folder stands where its unfinished file goes. The NAS isn't to
+    // blame, so its copy throws (ADR-0020), once the backups are there. Close Out reports it as not done, with a warning
+    // of its own after the catalog's and with what was thrown (OBS-4), and still deletes the oldest backup.
+    [Fact]
+    public async Task RunAsync_NasCopyThrows_ReportsItAndDoesTheRest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        rewind.Drives.PlugInBackupDrive("E");
+        var oldest = await PutThirtyEarlierBackupsAsync(rewind, ct);
+        Directory.CreateDirectory(Path.Combine(rewind.Paths.Outbox, "catalog.json.partial"));
+        var nas = new FakeNas();
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: nas);
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((null, new NasCopyAge(DoneAt: null, IsLate: true)), (report.NasCopy, report.LastNasCopy));
+        Assert.False(report.EverythingWorked);
+        Assert.Contains($"backups/{Tonight}", nas.Files.Keys);
+        Assert.Equal((Backups.Kept, true, false), KeptOnTheRegister(rewind, oldest));
+        Assert.Equal(
+            [(nameof(CloseOutRegister), LogLevel.Warning, CatalogWarning), (nameof(CloseOutRegister), LogLevel.Warning, NasCopyWarning)],
+            logs.WarningsAndUp());
+        Assert.IsType<FileNotFoundException>(logs.CloseOut.Entries.Single(entry => entry.Message == NasCopyWarning).Exception);
+    }
+
+    // ADR-0021: the NAS has everything, so a time that can't be written down doesn't undo the copy. A folder stands where
+    // the file goes until it's whole, so the copy of 20 days ago is still the last on record, and that's late. The one
+    // warning is Close Out's, with what was thrown (OBS-4).
+    [Fact]
+    public async Task RunAsync_NasCopyCantBeRecorded_StillCountsAsCopied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        rewind.Drives.PlugInBackupDrive("E");
+        var before = await RecordNasCopyAsync(rewind, daysAgo: 20, ct);
+        Directory.CreateDirectory(LastNasCopyFile(rewind) + ".partial");
+        var logs = new Logs();
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: new FakeNas());
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal((new NasCopy(NasCopyStatus.Copied, 1, 0), new NasCopyAge(before, IsLate: true)), (report.NasCopy, report.LastNasCopy));
+        Assert.True(report.EverythingWorked);
+        Assert.Equal([(nameof(CloseOutRegister), LogLevel.Warning, NotRecordedWarning)], logs.WarningsAndUp());
+        var failure = logs.WarningFromCloseOut().Exception;
+        Assert.True(failure is IOException or UnauthorizedAccessException, $"Expected what the write threw, but got {failure}");
+    }
+
+    // ADR-0013: the NAS gets its copy whatever the steps before it came to. A folder stands in the way of each in turn, on
+    // a register that has last week's backup and catalog, and the NAS has that backup too. So with no new backup there's
+    // none to send, and with no new catalog, last week's goes again. The NAS has everything either way, so each of them
+    // is recorded (ADR-0021).
+    [Theory]
+    [InlineData("backup", 0)]
+    [InlineData("catalog", 1)]
+    [InlineData("drive", 1)]
+    public async Task RunAsync_EarlierStepFails_StillCopiesToTheNas(string step, int backups)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        var drive = rewind.Drives.PlugInBackupDrive("E");
+        await PutBackupAsync(rewind, LastWeek, ct);
+        var catalog = Path.Combine(Directory.CreateDirectory(rewind.Paths.Outbox).FullName, "catalog.json");
+        await File.WriteAllTextAsync(catalog, """{"version":1,"generatedAt":"2026-10-17T02:15:00Z","movies":[]}""", ct);
+        Directory.CreateDirectory(step switch
+        {
+            "backup" => Path.Combine(rewind.Paths.Backups, Tonight),
+            "catalog" => catalog + ".partial",
+            _ => Path.Combine(drive, Path.GetFileName(rewind.Paths.Root), "backups", Tonight + ".partial"),
+        });
+        var nas = new FakeNas();
+        nas.Files[$"backups/{LastWeek}"] = await File.ReadAllBytesAsync(Path.Combine(rewind.Paths.Backups, LastWeek), ct);
+        using var closeOut = CloseOutFor(rewind, nas: nas);
+
+        var report = await closeOut.RunAsync(ct);
+
+        Assert.Equal(
+            (step == "backup", step == "catalog", step == "drive"),
+            (report.Backup is null, report.CatalogMovies is null, report.Copy?.Status == DriveCopyStatus.Unwritable));
+        Assert.Equal((new NasCopy(NasCopyStatus.Copied, backups, 0), Now(rewind)), (report.NasCopy, report.LastNasCopy?.DoneAt));
+        Assert.Equal(RegisterBackups(rewind).Select(backup => $"backups/{backup}").Append("catalog/catalog.json"), nas.Files.Keys);
+        Assert.Equal(await File.ReadAllBytesAsync(catalog, ct), nas.Files["catalog/catalog.json"]);
+    }
+
+    // Build Plan 7.2's Done when, with a real SFTP server: a Close Out with the NAS on, one with it unplugged, and one with
+    // it back. The second says so and leaves the first as the last on record, and the third sends both nights' backups.
+    [Fact]
+    public async Task RunAsync_NasUnpluggedForANight_SendsBothNightsOnceItsBack()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await rewind.StartAsync(ct);
+        await using var nas = await TestNas.StartAsync(rewind.Paths, ct);
+        using var closeOut = CloseOutFor(rewind, nas: new SftpNas(Options.Create(nas.Settings), Options.Create(rewind.Paths), NullLogger<SftpNas>.Instance));
+        var firstNight = Now(rewind);
+
+        var on = await closeOut.RunAsync(ct);
+        rewind.Time.Advance(TimeSpan.FromDays(7));
+        await nas.StopAsync();
+        var unplugged = await closeOut.RunAsync(ct);
+        rewind.Time.Advance(TimeSpan.FromDays(7));
+        await using var back = await TestNas.StartAsync(rewind.Paths, ct);
+        nas.Settings.Port = back.Settings.Port; // the one thing about it that has changed
+        var again = await closeOut.RunAsync(ct);
+
+        Assert.Equal((new NasCopy(NasCopyStatus.Copied, 1, 0), firstNight), (on.NasCopy, on.LastNasCopy?.DoneAt));
+        Assert.Equal((new NasCopy(NasCopyStatus.NoAnswer, 0, 0), firstNight), (unplugged.NasCopy, unplugged.LastNasCopy?.DoneAt));
+        Assert.Equal((new NasCopy(NasCopyStatus.Copied, 2, 0), Now(rewind)), (again.NasCopy, again.LastNasCopy?.DoneAt));
+        Assert.Equal([Tonight, "rewind-2026-10-30-2215.db", "rewind-2026-11-06-2215.db"], RegisterBackups(rewind));
+        Assert.All(rewind.BackupFiles().Append(Path.Combine(rewind.Paths.Outbox, "catalog.json")), ours =>
+            Assert.Equal(File.ReadAllBytes(ours), File.ReadAllBytes(OnTheNas(back, ours))));
+    }
+
     // NET-7: the clerk leaves just before the night's save, so nothing is closed, and nothing is written: no backup, no
     // catalog and no copy.
     [Fact]
@@ -406,7 +662,7 @@ public sealed class CloseOutRegisterTests
     }
 
     // NET-7: the clerk leaves just as the night's close is saved. The night is closed whatever happens next, so the rest
-    // runs, and the report comes back with the backup made and every step done.
+    // runs, and the report comes back with the backup made and every step done, down to the copy to the NAS and its time.
     [Fact]
     public async Task RunAsync_CancelledJustAfterTheNightCloses_StillReportsWithTheBackupMade()
     {
@@ -416,12 +672,13 @@ public sealed class CloseOutRegisterTests
         await rewind.Days().OpenOrCurrentAsync(ct);
         rewind.Drives.PlugInBackupDrive("E");
         using var leaving = new CancellationTokenSource();
-        using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new AfterEachSave(_ => leaving.CancelAsync())));
+        using var closeOut = CloseOutFor(rewind, rewind.ContextsWith(new AfterEachSave(_ => leaving.CancelAsync())), nas: new FakeNas());
 
         var report = await closeOut.RunAsync(leaving.Token);
 
         Assert.True(leaving.IsCancellationRequested); // the cancel came, once the night was closed
         Assert.Equal((BusinessDayClosingStatus.Closed, Tonight), (report.Night, report.Backup));
+        Assert.Equal((new NasCopy(NasCopyStatus.Copied, 1, 0), Now(rewind)), (report.NasCopy, report.LastNasCopy?.DoneAt));
         Assert.True(report.EverythingWorked);
         Assert.Equal([Tonight], RegisterBackups(rewind));
     }
@@ -489,17 +746,18 @@ public sealed class CloseOutRegisterTests
         rewind.Drives.PlugInBackupDrive("E");
         var log = new ListLoggerProvider();
         using var loggers = LoggerFactory.Create(logging => logging.SetMinimumLevel(LogLevel.Information).AddProvider(log));
-        using var closeOut = CloseOutFor(rewind, logger: loggers.CreateLogger<CloseOutRegister>());
+        using var closeOut = CloseOutFor(rewind, logger: loggers.CreateLogger<CloseOutRegister>(), nas: new FakeNas());
 
         await closeOut.RunAsync(ct);
 
         Assert.Equal(
-            [(LogLevel.Information, $"Closed out the register: night Closed, backup {Tonight}, phone catalog written, copy to the backup drive Copied")],
+            [(LogLevel.Information, $"Closed out the register: night Closed, backup {Tonight}, phone catalog written, copy to the backup drive Copied, copy to the NAS Copied")],
             log.Entries.Select(entry => (entry.Level, entry.Message)));
     }
 
     // OBS-3: a step that wasn't done is named in words, beside the warning that says why. No night is open, a folder
-    // stands where tonight's backup goes, a file where the outbox goes, and another program has last week's backup open.
+    // stands where tonight's backup goes, a file where the outbox goes, and another program has last week's backup open,
+    // which stops both copies.
     [Fact]
     public async Task RunAsync_NothingWorks_LogsWhatWasntDone()
     {
@@ -512,12 +770,12 @@ public sealed class CloseOutRegisterTests
         await PutBackupAsync(rewind, LastWeek, ct);
         await using var held = new FileStream(Path.Combine(rewind.Paths.Backups, LastWeek), FileMode.Open, FileAccess.Read, FileShare.None);
         var logs = new Logs();
-        using var closeOut = CloseOutFor(rewind, logs: logs);
+        using var closeOut = CloseOutFor(rewind, logs: logs, nas: new FakeNas());
 
         await closeOut.RunAsync(ct);
 
         Assert.Equal(
-            "Closed out the register: night NothingOpen, backup not saved, phone catalog not written, copy to the backup drive failed",
+            "Closed out the register: night NothingOpen, backup not saved, phone catalog not written, copy to the backup drive failed, copy to the NAS failed",
             Assert.Single(logs.CloseOut.Entries, entry => entry.Level == LogLevel.Information).Message);
     }
 
@@ -617,25 +875,32 @@ public sealed class CloseOutRegisterTests
             logs.CloseOut.Entries.Where(entry => entry.Level >= LogLevel.Warning));
     }
 
-    // The Close Out for the test's root folder, over the real business days, backups, phone catalog and copy, given the
+    // The Close Out for the test's root folder, over the real business days, backups, phone catalog and copies, given the
     // test's clock and drives (TEST-4, TEST-5), or a stand-in wrapping those drives. The test's contexts stand in for
-    // the database's when it gives some, and its own logger for Close Out's lines.
+    // the database's when it gives some, and its own logger for Close Out's lines. No NAS is set up unless the test gives
+    // one, and then the settings name it by an address that no machine has.
     private static CloseOutRegister CloseOutFor(
         TempRewind rewind,
         IDbContextFactory<RewindDb>? dbFactory = null,
         Logs? logs = null,
         ILogger<CloseOutRegister>? logger = null,
-        IDrives? drives = null)
+        IDrives? drives = null,
+        INas? nas = null)
     {
         var db = dbFactory ?? rewind.DbFactory;
         var log = logs ?? new Logs();
         var options = Options.Create(rewind.Paths);
         var backups = new Backups(options, rewind.Time, log.Backups);
+        var catalog = new PhoneCatalog(db, options, rewind.Time, log.Catalog);
+        nas ??= new FakeNas { Status = NasStatus.NotSetUp };
+        var settings = nas is FakeNas { Status: NasStatus.NotSetUp } ? new NasOptions() : new NasOptions { Host = "192.0.2.10" };
         return new(
             rewind.Days(db, log.Night),
             backups,
-            new PhoneCatalog(db, options, rewind.Time, log.Catalog),
+            catalog,
             new BackupDrive(backups, drives ?? rewind.Drives, options, log.Copy),
+            new NasCopier(backups, catalog, nas, options, log.NasCopy),
+            new LastNasCopy(Options.Create(settings), options, rewind.Time, log.LastNasCopy),
             logger ?? log.CloseOut);
     }
 
@@ -747,6 +1012,21 @@ public sealed class CloseOutRegisterTests
         return names[^1];
     }
 
+    // Where one of the register's backups, or its catalog.json, goes on a NAS.
+    private static string OnTheNas(TestNas nas, string file) =>
+        Path.Combine(nas.Files, Path.GetExtension(file) == ".db" ? "backups" : "catalog", Path.GetFileName(file));
+
+    private static string LastNasCopyFile(TempRewind rewind) => Path.Combine(rewind.Paths.Outbox, "last-nas-copy.txt");
+
+    // An earlier copy to the NAS, put on record as Close Out leaves it (ADR-0021). Returns when it was.
+    private static async Task<DateTime> RecordNasCopyAsync(TempRewind rewind, int daysAgo, CancellationToken cancellationToken)
+    {
+        var doneAt = Now(rewind).AddDays(-daysAgo);
+        Directory.CreateDirectory(rewind.Paths.Outbox);
+        await File.WriteAllTextAsync(LastNasCopyFile(rewind), doneAt.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), cancellationToken);
+        return doneAt;
+    }
+
     // How many backups the register has, whether tonight's is among them, and whether the oldest is still there.
     private static (int Count, bool HasTonights, bool HasTheOldest) KeptOnTheRegister(TempRewind rewind, string oldest)
     {
@@ -783,6 +1063,10 @@ public sealed class CloseOutRegisterTests
 
         public ListLogger<BackupDrive> Copy { get; } = new();
 
+        public ListLogger<NasCopier> NasCopy { get; } = new();
+
+        public ListLogger<LastNasCopy> LastNasCopy { get; } = new();
+
         public ListLogger<CloseOutRegister> CloseOut { get; } = new();
 
         // Every line at Warning or above, as whose it is and what it says: the steps' own, in the order Close Out runs
@@ -793,6 +1077,8 @@ public sealed class CloseOutRegisterTests
             .. WarningsAndUp(nameof(Rewind.Core.Data.Backups), Backups.Entries),
             .. WarningsAndUp(nameof(PhoneCatalog), Catalog.Entries),
             .. WarningsAndUp(nameof(BackupDrive), Copy.Entries),
+            .. WarningsAndUp(nameof(NasCopier), NasCopy.Entries),
+            .. WarningsAndUp(nameof(Rewind.Core.CloseOut.LastNasCopy), LastNasCopy.Entries),
             .. WarningsAndUp(nameof(CloseOutRegister), CloseOut.Entries),
         ];
 

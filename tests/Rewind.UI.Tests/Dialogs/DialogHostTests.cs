@@ -217,6 +217,20 @@ public sealed class DialogHostTests : BunitContext
         });
     }
 
+    // The last NAS copy's line once that's late, ticked or not, by the class site.css colors dark red. No other line has
+    // it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Render_LateLine_IsTheOnlyRedOne(bool ticked)
+    {
+        ChecklistLine late = new("The NAS didn't answer. Tell the Store Manager.", ticked, Late: true);
+
+        var (host, _) = Show(Report with { Checklist = [.. CloseOutLines, late] });
+
+        Assert.Equal([late.Words], host.FindAll(".dialog-checklist-late label").Select(label => label.TextContent));
+    }
+
     // In the browser, a click on a box or its words ticks or unticks it, and so does Space, by clicking the box.
     // bUnit has no browser to do that, so this shows what stops it: nothing in Rewind hears the click, and the
     // checklist cancels it.

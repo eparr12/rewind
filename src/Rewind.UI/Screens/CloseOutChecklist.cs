@@ -8,9 +8,10 @@ namespace Rewind.UI.Screens;
 
 /// <summary>
 /// The checklist a Close Out ends with (Build Plan 3.5), made from what Core reported: one line for each step, in
-/// order, ticked when it worked. A line that isn't ticked says what to do, in the clerk's words. When everything
-/// worked, it's Info, which plays nothing. Otherwise it's a Warning, which plays the error chord, and never an Error:
-/// nothing crashed, and a Close Out always finishes (ADR-0013).
+/// order, ticked when it worked. The copy to the NAS has a line only when there's a NAS set up (Build Plan 7.2). A line
+/// that isn't ticked says what to do, in the clerk's words. When everything worked, it's Info, which plays nothing.
+/// Otherwise it's a Warning, which plays the error chord, and never an Error: nothing crashed, and a Close Out always
+/// finishes (ADR-0013).
 /// </summary>
 public static class CloseOutChecklist
 {
@@ -21,17 +22,28 @@ public static class CloseOutChecklist
 
     private const string TellTheStoreManager = "Tell the Store Manager.";
 
-    /// <summary>The checklist dialog for what a Close Out came to.</summary>
-    public static Dialog For(CloseOutReport report)
+    private const string NothingToDo = "There's nothing to do: the next Close Out catches up.";
+
+    // As the status bar writes a day, such as "Fri, Dec 18", with no-break spaces, so it never splits over two rows.
+    private const string DayFormat = "ddd,\u00A0MMM\u00A0d";
+
+    /// <summary>
+    /// The checklist dialog for what a Close Out came to. The last NAS copy's day is the one it was in
+    /// <paramref name="zone"/>, which is the register's own (DATA-8).
+    /// </summary>
+    public static Dialog For(CloseOutReport report, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(zone);
 
         var (message, icon) = report.EverythingWorked
             ? (EverythingWorked, DialogIcon.Info)
             : (NotEverythingWorked, DialogIcon.Warning);
+        ChecklistLine[] lines = [Night(report.Night), Backup(report.Backup), Catalog(report.CatalogMovies), Copy(report.Copy)];
         return new(Store.Name, message, icon)
         {
-            Checklist = [Night(report.Night), Backup(report.Backup), Catalog(report.CatalogMovies), Copy(report.Copy)],
+            // Core answers with no last copy only when no NAS is set up, and then there's nothing to say about one.
+            Checklist = report.LastNasCopy is { } last ? [.. lines, Nas(report.NasCopy, last, zone)] : lines,
         };
     }
 
@@ -64,6 +76,36 @@ public static class CloseOutChecklist
             DriveCopyStatus.Unwritable => new($"Rewind couldn't copy to the {Drives(copy.Unwritable)}. {TellTheStoreManager}", Ticked: false),
             _ => throw new UnreachableException($"The copy to the backup drive came back {copy.Status}."),
         };
+
+    // The last full copy is the one just made when it worked, so that line ends there. No copy is one that stopped on a
+    // failure that wasn't the NAS's. Core says what's late, here as for the status bar, so the two can't disagree
+    // (ADR-0021).
+    private static ChecklistLine Nas(NasCopy? copy, NasCopyAge last, TimeZoneInfo zone)
+    {
+        if (copy is { Status: NasCopyStatus.Copied })
+        {
+            var copied = copy.Backups > 0
+                ? $"Copied {Count(copy.Backups, "backup")} and the phone catalog to the NAS."
+                : "Copied the phone catalog to the NAS, which already had every backup.";
+            return new(copied, Ticked: true, last.IsLate);
+        }
+
+        var (what, catchesUp) = copy?.Status switch
+        {
+            NasCopyStatus.NoAnswer => ("The NAS didn't answer.", true),
+            NasCopyStatus.StoppedPartway or null => ("Copying to the NAS stopped partway.", true),
+            NasCopyStatus.NotOurNas => ("Rewind couldn't be sure it was our NAS, so it copied nothing.", false),
+            NasCopyStatus.NotLetIn => ("The NAS didn't let Rewind in.", false),
+            _ => throw new UnreachableException($"The copy to the NAS came back {copy.Status}."),
+        };
+        var whatToDo = catchesUp && !last.IsLate ? NothingToDo : TellTheStoreManager;
+        return new($"{what} {LastFullCopy(last, zone)} {whatToDo}", Ticked: false, last.IsLate);
+    }
+
+    // The day in the register's own time (DATA-8), in English whatever language the PC is set to.
+    private static string LastFullCopy(NasCopyAge last, TimeZoneInfo zone) => last.DoneAt is { } doneAt
+        ? $"The last full copy was {TimeZoneInfo.ConvertTimeFromUtc(doneAt, zone).ToString(DayFormat, CultureInfo.InvariantCulture)}."
+        : "There's been no full copy yet.";
 
     // Files counts each copy, so one backup copied to two drives is two: with more than one drive, it's a total.
     private static string InAll(IReadOnlyList<string> drives) => drives.Count > 1 ? " in all" : "";

@@ -1,6 +1,6 @@
 # catalog.json
 
-The phone catalog's file, and the only thing the phone app shares with Rewind (ARCH-8). Close Out writes it to the outbox, `C:\Rewind\outbox`, beside a `thumbs` folder of small posters (Build Plan 3.5). From Build Plan 7.2, Close Out uploads both to the NAS's catalog folder, and the phone app reads them from there. [PhoneCatalog.cs](PhoneCatalog.cs) writes them.
+The phone catalog's file, and the only thing the phone app shares with Rewind (ARCH-8). Close Out writes it to the outbox, `C:\Rewind\outbox`, beside a `thumbs` folder of small posters (Build Plan 3.5). Once a NAS is set up, Close Out copies both to its `catalog` folder too (Build Plan 7.2), and the phone app reads them from there. [PhoneCatalog.cs](PhoneCatalog.cs) writes them, and [NasCopier.cs](NasCopier.cs) copies them.
 
 ## Example
 
@@ -62,9 +62,9 @@ The `thumbs` folder holds JPEG posters 154 pixels wide. Each one's name is its m
 
 A thumbnail never changes under its name. When a movie's picture changes, the new one gets a new name, and `thumb` names the new one. So an app never has to ask whether a thumbnail has changed, and can keep each one for as long as catalog.json names it ([ADR-0019](../../../docs/adr/0019-a-thumbnails-name-changes-with-its-picture.md)). After that the app drops it, so a picture that's been replaced doesn't outlast TMDB's six months ([ADR-0018](../../../docs/adr/0018-a-refresh-fetches-all-of-a-movie-or-changes-none-of-it.md)).
 
-Close Out copies a movie's thumbnail there from the register's `data\thumbs` when the outbox has no file of that name, and writes catalog.json after the thumbnails, so it never names one that isn't there yet. Build Plan 7.2 uploads them in the same order. When `data\thumbs` has none for a movie, such as after a restore, catalog.json names the one last written to the outbox for it.
+Close Out copies a movie's thumbnail there from the register's `data\thumbs` when the outbox has no file of that name, and writes catalog.json after the thumbnails, so it never names one that isn't there yet. They go to the NAS in the same order ([ADR-0020](../../../docs/adr/0020-the-nas-gets-what-its-missing-and-the-catalog-last.md)). When `data\thumbs` has none for a movie, such as after a restore, catalog.json names the one last written to the outbox for it.
 
-Once the new catalog.json is in place, Close Out deletes every file in the `thumbs` folder that it doesn't name: a movie's earlier picture, a retired movie's, a `.partial` that a crash left, and one from before ADR-0019, named for the TMDB ID alone, such as `578.jpg`. A Close Out that can't write catalog.json deletes nothing, so the last one still has every thumbnail it names. A file that can't be deleted, such as one another program has open, stays until a later Close Out can delete it, so the folder can hold one that catalog.json doesn't name.
+Once the new catalog.json is in place, Close Out deletes every file in the `thumbs` folder that it doesn't name: a movie's earlier picture, a retired movie's, a `.partial` that a crash left, and one from before ADR-0019, named for the TMDB ID alone, such as `578.jpg`. A Close Out that can't write catalog.json deletes nothing, so the last one still has every thumbnail it names. A file that can't be deleted, such as one another program has open, stays until a later Close Out can delete it, so the folder can hold one that catalog.json doesn't name. The NAS's `thumbs` folder is tidied the same way, once the new catalog.json is there.
 
 ## Versions
 

@@ -806,9 +806,10 @@ body {
   margin: 4px 3px;
 }
 
-/* The status bar's last NAS copy once it's late, in Windows 98's dark red. On the bar's silver that reads
-   at 6 to 1, and pure red would at only 2.2 to 1. */
-.status-bar-late {
+/* The last NAS copy once it's late, on the status bar and on Close Out's checklist, in Windows 98's dark red.
+   On their silver that reads at 6 to 1, and pure red would at only 2.2 to 1. */
+.status-bar-late,
+.dialog-checklist-late {
   color: #800000;
 }
 
