@@ -321,6 +321,22 @@ public sealed class RewindCoreServicesTests
         Assert.Same(nas, provider.GetRequiredService<INas>());
     }
 
+    // The status bar injects it, and hears of each copy from it, so it has to be the one Close Out records them with: a
+    // second one would never raise a thing. Making it reads no file.
+    [Fact]
+    public async Task AddRewindCore_AnyHost_ProvidesOneLastNasCopyForCloseOutAndTheStatusBar()
+    {
+        // A full path on Linux too, as for the label sheets above.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRewindCore(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath() })
+            .Build());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Same(provider.GetRequiredService<LastNasCopy>(), provider.GetRequiredService<ILastNasCopy>());
+    }
+
     // The services that use it are singletons, so two scans can reach it at once. A Random of its own wouldn't
     // be safe across threads, and could quietly start giving nothing but zeros.
     [Fact]

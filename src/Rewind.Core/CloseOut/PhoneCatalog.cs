@@ -13,8 +13,8 @@ namespace Rewind.Core.CloseOut;
 /// <summary>
 /// Writes the phone catalog to the outbox at Close Out (Build Plan 3.5): each movie's thumbnail, then
 /// catalog.json, in the format catalog-json.md beside this file sets out (DOC-7, ARCH-8). Then it deletes every
-/// file in the thumbs folder that catalog.json doesn't name (ADR-0019), so the outbox holds what the NAS's
-/// catalog folder will. Nothing uploads it until Build Plan 7.2. The catalog holds movies only, never anything
+/// file in the thumbs folder that catalog.json doesn't name (ADR-0019), so the two are what the NAS's catalog
+/// folder will hold. Nothing uploads it until Build Plan 7.2. The catalog holds movies only, never anything
 /// about the family (SEC-2).
 /// </summary>
 public sealed partial class PhoneCatalog(
