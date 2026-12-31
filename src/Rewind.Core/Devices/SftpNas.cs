@@ -109,7 +109,8 @@ public sealed partial class SftpNas(
                 return NasStatus.NotLetIn;
 
             // SSH.NET has one reason for a host key we refuse and for none to refuse: the machine has no key of the one kind
-            // it's asked for, or shows a copy of one that it can't sign with.
+            // it's asked for, shows a copy of one that it can't sign with, or no longer shares a way to connect with Rewind,
+            // as our own NAS could after an upgrade.
             case SshConnectionException { DisconnectReason: DisconnectReason.KeyExchangeFailed } when shown is null:
                 LogNoHostKey(logger, failure, _nas.Host);
                 return NasStatus.NotOurNas;
@@ -131,7 +132,7 @@ public sealed partial class SftpNas(
     [LoggerMessage(Level = LogLevel.Warning, Message = "The machine at {Host} isn't our NAS: its host key's fingerprint is {Shown}, and Nas:HostKeySha256 is {Ours}")]
     private static partial void LogNotOurNas(ILogger logger, Exception exception, string host, string shown, string ours);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The machine at {Host} isn't our NAS: it didn't prove that it has an Ed25519 host key")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The machine at {Host} didn't prove it's our NAS, so Rewind didn't sign in")]
     private static partial void LogNoHostKey(ILogger logger, Exception exception, string host);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The NAS at {Host} didn't let {User} in with the key in {KeyFile}")]
@@ -190,6 +191,10 @@ public sealed partial class SftpNas(
                 // This waits for the NAS's answer to each piece before it sends the next. SftpClient's UploadFile doesn't,
                 // so a NAS that goes silent leaves it sending until the network takes no more, and that wait has no limit.
                 await upload.WriteAsync(bytes, cancellationToken);
+
+                // SSH.NET holds back the last piece, which is all of a file under 32 KB. Left for the close to send, it
+                // would go with no token, and a silent NAS would be waited for twice: for the piece, then for the close.
+                await upload.FlushAsync(cancellationToken);
                 await upload.DisposeAsync(); // closes it. Not in a finally, where a silent NAS would be waited for twice more.
                 client.RenameFile(partial, path, isPosix: true); // SFTP's own rename never replaces a file
             }

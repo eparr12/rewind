@@ -84,7 +84,7 @@ public sealed class SftpNasTests : IDisposable
         var answer = await NasAt(nas.Settings).ConnectAsync(ct);
 
         Assert.Equal(new(NasStatus.NotOurNas), answer);
-        Assert.Contains("didn't prove that it has an Ed25519 host key", OneWarning(), StringComparison.Ordinal);
+        Assert.Contains("didn't prove it's our NAS", OneWarning(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -324,15 +324,33 @@ public sealed class SftpNasTests : IDisposable
         Assert.Equal("The NAS didn't take nowhere/tonight.db.", failure.Message);
     }
 
-    // ADR-0013: the old file is still there, whole, and what went up of the new one isn't. The longer file is refused as it's
-    // written, and the shorter one only as it's closed, since that's when a file's last piece goes.
+    // One connection can take hundreds of thumbnails, and a server lets it have only so many files open at once. This one
+    // allows fewer than the test puts, so each has to be closed once it's up.
+    [Fact]
+    public async Task PutAsync_MoreFilesThanCanBeOpenAtOnce_PutsThemAll()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var nas = await TestNas.StartAsync(_paths, ct, limit: TestNas.FewOpenFiles);
+        await using var connection = await ConnectAsync(nas.Settings, ct);
+        var file = await WriteFileAsync(100, ct);
+
+        for (var i = 1; i <= 40; i++)
+        {
+            await connection.PutAsync(file, $"catalog/thumbs/{i}.jpg", ct);
+        }
+
+        Assert.Equal(40, Directory.EnumerateFiles(Path.Combine(nas.Files, "catalog", "thumbs"), "*.jpg").Count());
+    }
+
+    // ADR-0013: the old file is still there, whole, and what went up of the new one isn't. The longer file is refused at its
+    // first piece, and the shorter one at its last, which SSH.NET holds back until it's flushed.
     [Theory]
     [InlineData(100_000)]
     [InlineData(5_000)]
     public async Task PutAsync_NasIsFull_ThrowsAndLeavesTheOldFileAlone(int length)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var nas = await TestNas.StartAsync(_paths, ct, full: true);
+        await using var nas = await TestNas.StartAsync(_paths, ct, limit: TestNas.NoRoom);
         await using var connection = await ConnectAsync(nas.Settings, ct);
         var file = await WriteFileAsync(length, ct);
         var onNas = Path.Combine(nas.Files, "backups", "tonight.db");
@@ -432,16 +450,18 @@ public sealed class SftpNasTests : IDisposable
 
     // SSH.NET's limit doesn't reach a send that waits for room in the network's buffers: with a limit of 2 seconds, its own
     // UploadFile was still waiting after 20. So Rewind never has more than one piece on its way. A silent NAS is waited for
-    // once, not once for each step.
-    [Fact]
-    public async Task PutAsync_NasGoesSilentPartway_ThrowsOnceTheLimitIsUpHavingSentOnePiece()
+    // once, not once for each step, even when it's a file's last piece that gets no answer. The shorter file is all last piece.
+    [Theory]
+    [InlineData(4_000_000, 1_000_000)]
+    [InlineData(15_000, 5_000)]
+    public async Task PutAsync_NasGoesSilentPartway_ThrowsOnceTheLimitIsUpHavingSentOnePiece(int length, long sentFirst)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
         using var cable = new NasCable(nas.Settings);
         await using var connection = await ConnectAsync(nas.Settings, ct, ShortWait);
-        var file = await WriteFileAsync(4_000_000, ct);
-        cable.Pull(after: 1_000_000);
+        var file = await WriteFileAsync(length, ct);
+        cable.Pull(after: sentFirst);
 
         var putting = connection.PutAsync(file, "backups/tonight.db", ct);
         await cable.Pulled.WaitAsync(TooLong, ct);
@@ -450,17 +470,18 @@ public sealed class SftpNasTests : IDisposable
         Assert.InRange(cable.Lost, 1, OnePiece);
     }
 
-    // As the NAS is asked to open the file, and with part of it up.
+    // As the NAS is asked to open the file, with part of it up, and with its last piece on the way.
     [Theory]
-    [InlineData(0)]
-    [InlineData(1_000_000)]
-    public async Task PutAsync_CancelledWhileItWaits_ThrowsAtOnce(long sentFirst)
+    [InlineData(4_000_000, 0)]
+    [InlineData(4_000_000, 1_000_000)]
+    [InlineData(15_000, 5_000)]
+    public async Task PutAsync_CancelledWhileItWaits_ThrowsAtOnce(int length, long sentFirst)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var nas = await TestNas.StartAsync(_paths, ct);
         using var cable = new NasCable(nas.Settings);
         await using var connection = await ConnectAsync(nas.Settings, ct);
-        var file = await WriteFileAsync(4_000_000, ct);
+        var file = await WriteFileAsync(length, ct);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cable.Pull(after: sentFirst);
 

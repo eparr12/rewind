@@ -13,11 +13,14 @@ namespace Rewind.Core.Tests.Devices;
 /// </summary>
 internal sealed class TestNas : IAsyncDisposable
 {
+    /// <summary>A limit: no file can grow past 4 KB, and a write that would take one there is refused, as on a full disk.</summary>
+    public const string NoRoom = "trap '' XFSZ; ulimit -f 8";
+
+    /// <summary>A limit: a connection can have at most 32 files open, counting the few that the server needs itself.</summary>
+    public const string FewOpenFiles = "ulimit -n 32";
+
     private const string Sshd = "/usr/sbin/sshd";
     private const int PortsToTry = 5;
-
-    // From here on no file can grow past 4 KB, and a write that would take one there is refused, as on a full disk.
-    private const string WithNoRoom = "trap '' XFSZ; ulimit -f 8; exec sh \"$@\"";
 
     // Far longer than a server on this PC takes to log a line.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
@@ -39,10 +42,10 @@ internal sealed class TestNas : IAsyncDisposable
 
     /// <summary>
     /// Starts one that lets the register's key in. The key is made for it, where Rewind looks for it. The host key is an
-    /// Ed25519 one, as our NAS's is, unless the test asks for a server with an RSA key alone. A full one has room for the
-    /// first 4 KB of a file and no more.
+    /// Ed25519 one, as our NAS's is, unless the test asks for a server with an RSA key alone. A limit is
+    /// <see cref="NoRoom"/> or <see cref="FewOpenFiles"/>.
     /// </summary>
-    public static async Task<TestNas> StartAsync(RewindPaths paths, CancellationToken cancellationToken, bool rsaOnly = false, bool full = false)
+    public static async Task<TestNas> StartAsync(RewindPaths paths, CancellationToken cancellationToken, bool rsaOnly = false, string? limit = null)
     {
         SkipWithoutAServer();
         var folder = Path.Combine(paths.Root, "nas");
@@ -54,7 +57,7 @@ internal sealed class TestNas : IAsyncDisposable
 
         for (var tries = 1; ; tries++)
         {
-            var nas = await RunScriptAsync(folder, Path.Combine(paths.Keys, SftpNas.KeyFileName + ".pub"), full, cancellationToken);
+            var nas = await RunScriptAsync(folder, Path.Combine(paths.Keys, SftpNas.KeyFileName + ".pub"), limit, cancellationToken);
             var log = await nas.LogUpToAsync("Server listening on", cancellationToken);
             if (!nas._script.HasExited)
             {
@@ -127,10 +130,10 @@ internal sealed class TestNas : IAsyncDisposable
         Assert.Equal(0, keygen.ExitCode);
     }
 
-    private static async Task<TestNas> RunScriptAsync(string folder, string publicKey, bool full, CancellationToken cancellationToken)
+    private static async Task<TestNas> RunScriptAsync(string folder, string publicKey, string? limit, CancellationToken cancellationToken)
     {
         string[] command = [ScriptFile(), folder, $"{FreePort()}", publicKey];
-        var script = Process.Start(new ProcessStartInfo("sh", full ? ["-c", WithNoRoom, "sh", .. command] : command)
+        var script = Process.Start(new ProcessStartInfo("sh", limit is null ? command : ["-c", $"{limit}; exec sh \"$@\"", "sh", .. command])
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
