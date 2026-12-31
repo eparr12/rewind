@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Rewind.Core.Data;
@@ -37,8 +38,10 @@ public sealed partial class NasCopier(
     /// connected to or stops partway is an answer, not an exception (NET-12, GEN-7), and the log has a warning, except
     /// for one that isn't set up. The first failure ends the copy, since every call after it could wait just as long for
     /// the same one. A cancel before catalog.json is up throws. So does a file of ours that can't be read, such as a
-    /// backup another program has open, or an outbox with no catalog.json, since that's no fault of the NAS's: the call
-    /// throws what the read threw and doesn't log it, so the caller logs it once (OBS-4).
+    /// backup another program has open, or an outbox whose catalog.json isn't there or isn't a catalog, since that's no
+    /// fault of the NAS's: the call throws what the read threw, such as an <see cref="IOException"/>, an
+    /// <see cref="UnauthorizedAccessException"/> or a <see cref="JsonException"/>, and doesn't log it, so the caller logs
+    /// it once (OBS-4).
     /// </summary>
     public async Task<NasCopy> CopyAsync(CancellationToken cancellationToken)
     {

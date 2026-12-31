@@ -48,6 +48,7 @@ Each copy works out what the NAS is missing, sends that with `catalog.json` last
 - **A NAS that goes silent partway holds Close Out up once,** for about 6 seconds: a wait of five, and a second to hang up. It's 11 when it goes silent during a listing, since SSH.NET waits again to close the folder.
 - **The name is no longer the only question.** ADR-0019 said that "is it there?" would be all the upload has to ask of a thumbnail. Now it's "is it there, at this length?"
 - **A file of the right name and length and the wrong bytes counts as there.** Nothing on the NAS is read back. Delete the file there, and the next copy sends it again.
+- **A backup that has changed on the register since it was copied,** and not kept its length, replaces the NAS's copy, as it does the drive's (ADR-0013). That's the only way a copy can lose a backup that was there.
 - **A NAS that's full gets no new catalog either,** since the backups go first. The phones keep the last one until someone makes room, and each night's log says so.
 - **A NAS that's away for more than 30 backups misses the oldest,** as the backup drive does (ADR-0013). For the same reason, Close Out has to copy to the NAS before it deletes its oldest backups.
 - **An unfinished backup stays on the NAS when the register no longer has that backup.** Only the thumbnails are tidied.

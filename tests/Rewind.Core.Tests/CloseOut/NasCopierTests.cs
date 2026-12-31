@@ -349,8 +349,9 @@ public sealed class NasCopierTests
         await Assert.ThrowsAsync<UnreachableException>(() => CopierFor(rewind, nas).CopyAsync(TestContext.Current.CancellationToken));
     }
 
-    // The NAS is never blamed for a file of ours, so this throws, and the caller logs it (OBS-4). Another program has last
-    // week's backup open, and lets nobody else read it. Tonight's has gone by then.
+    // The NAS is never blamed for a file of ours, so this throws, and the caller logs it (OBS-4). Another program has the
+    // oldest backup open, and lets nobody else read it. The test holds that one from the moment it's made, so nothing else
+    // on the PC, such as a virus scan, can have it open first. The two newer ones have gone by then.
     [Fact]
     public async Task CopyAsync_BackupTheRegisterCantRead_ThrowsAndLogsNothing()
     {
@@ -359,11 +360,11 @@ public sealed class NasCopierTests
         await FillAsync(rewind, ct);
         var nas = NasWithPlainPictures();
         var log = new ListLogger<NasCopier>();
-        await using var held = new FileStream(OnRegister(rewind, $"backups/{LastWeek}"), FileMode.Open, FileAccess.Read, FileShare.None);
+        await using var held = new FileStream(OnRegister(rewind, "backups/rewind-2026-10-09-2215.db"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
 
         await Assert.ThrowsAnyAsync<IOException>(() => CopierFor(rewind, nas, log).CopyAsync(ct));
 
-        Assert.Equal([.. EveryCall[..3], "dispose"], nas.Calls);
+        Assert.Equal([.. EveryCall[..4], "dispose"], nas.Calls);
         Assert.Empty(log.Entries);
     }
 
@@ -380,6 +381,23 @@ public sealed class NasCopierTests
         var log = new ListLogger<NasCopier>();
 
         await Assert.ThrowsAsync<FileNotFoundException>(() => CopierFor(rewind, nas, log).CopyAsync(ct));
+
+        Assert.Equal([.. EveryCall[..4], "dispose"], nas.Calls);
+        Assert.Empty(log.Entries);
+    }
+
+    // The same for one that isn't a catalog, such as one damaged by hand.
+    [Fact]
+    public async Task CopyAsync_OutboxCatalogIsDamaged_SendsTheBackupsAndThenThrows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await FillAsync(rewind, ct);
+        await File.WriteAllTextAsync(OnRegister(rewind, "outbox/catalog.json"), "{", ct);
+        var nas = NasWithPlainPictures();
+        var log = new ListLogger<NasCopier>();
+
+        await Assert.ThrowsAsync<JsonException>(() => CopierFor(rewind, nas, log).CopyAsync(ct));
 
         Assert.Equal([.. EveryCall[..4], "dispose"], nas.Calls);
         Assert.Empty(log.Entries);
