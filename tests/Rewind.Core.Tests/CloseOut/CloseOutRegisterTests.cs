@@ -168,9 +168,10 @@ public sealed class CloseOutRegisterTests
     }
 
     // ADR-0018 and ADR-0019: Halloween's details are half a year old, so the TMDB refresh that comes after a Close Out
-    // fetches it again, and TMDB has a new poster for it. The next Close Out's catalog names the new picture.
+    // fetches it again, and TMDB has a new poster for it. The next Close Out's catalog names the new picture, and the old
+    // one leaves the outbox.
     [Fact]
-    public async Task RunAsync_AfterTheTmdbRefreshBroughtANewPoster_NamesTheNewPicture()
+    public async Task RunAsync_AfterTheTmdbRefreshBroughtANewPoster_NamesTheNewPictureAndDeletesTheOld()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
@@ -184,6 +185,7 @@ public sealed class CloseOutRegisterTests
         await closeOut.RunAsync(ct);
 
         Assert.Equal(("thumbs/948-9f19ace9.jpg", "thumbs/948-1c4bae4d.jpg"), (before, await ThumbInTheCatalogAsync(rewind, ct)));
+        Assert.Equal(["948-1c4bae4d.jpg"], Directory.GetFiles(Path.Combine(rewind.Paths.Outbox, "thumbs")).Select(file => Path.GetFileName(file)));
     }
 
     // GEN-7: a file stands where the backups folder goes, so the backup can't be made, on Windows or on Linux. The

@@ -185,6 +185,8 @@ A night nobody closed out ends by itself at the first member card scanned at Che
 
 Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). Nothing reads it yet: once the NAS is running, Close Out uploads it there for the family's phones (Build Plan 7.2). [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
 
+Once the new `catalog.json` is in place, Close Out deletes every file in `outbox\thumbs` that the catalog doesn't name, such as a poster that a TMDB refresh has replaced ([ADR-0019](docs/adr/0019-a-thumbnails-name-changes-with-its-picture.md)). So don't keep anything of your own in that folder.
+
 ### The backup drive
 
 The backup drive is any drive with an empty file named `REWIND-BACKUP.txt` in its top folder, such as `E:\REWIND-BACKUP.txt`, so Rewind never writes to a stray flash drive. A USB stick or a USB hard drive will do. The register's own disk never counts, file or not. To mark one, plug it in, then in PowerShell, with the drive's letter in place of `E:`:

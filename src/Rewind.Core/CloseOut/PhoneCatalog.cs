@@ -12,9 +12,10 @@ namespace Rewind.Core.CloseOut;
 
 /// <summary>
 /// Writes the phone catalog to the outbox at Close Out (Build Plan 3.5): each movie's thumbnail, then
-/// catalog.json, in the format catalog-json.md beside this file sets out (DOC-7, ARCH-8). The outbox holds
-/// what the NAS's catalog folder will, and nothing uploads it until Build Plan 7.2. The catalog holds movies
-/// only, never anything about the family (SEC-2).
+/// catalog.json, in the format catalog-json.md beside this file sets out (DOC-7, ARCH-8). Then it deletes every
+/// file in the thumbs folder that catalog.json doesn't name (ADR-0019), so the outbox holds what the NAS's
+/// catalog folder will. Nothing uploads it until Build Plan 7.2. The catalog holds movies only, never anything
+/// about the family (SEC-2).
 /// </summary>
 public sealed partial class PhoneCatalog(
     IDbContextFactory<RewindDb> dbFactory,
@@ -45,11 +46,13 @@ public sealed partial class PhoneCatalog(
     /// Writes the outbox from the collection as it is now, and returns how many movies catalog.json lists. A
     /// movie is listed when at least one of its cases isn't retired, so one that's checked out still counts,
     /// with the factory UPCs of those cases. Each movie's thumbnail is copied from the data folder first, under
-    /// a name that changes with its picture, and catalog.json is written last, so it never names a thumbnail
-    /// that isn't there. Each file is written whole under another name and then moved into place, so a write
-    /// that fails or is cancelled leaves the last good catalog.json as it was. Nothing in the outbox is ever
-    /// deleted, and a thumbnail there is never written over (ADR-0019). A file or folder that can't be read or
-    /// written throws, and so does a cancel.
+    /// a name that changes with its picture, and one that's there already is never written over (ADR-0019).
+    /// catalog.json is written after them, so it never names a thumbnail that isn't there. Each file is written
+    /// whole under another name and then moved into place. A file or folder that can't be read or written throws,
+    /// and so does a cancel, and the last good catalog.json is left as it was, with every thumbnail it names.
+    /// Once the new one is in place, every file in the thumbs folder that it doesn't name is deleted. From then
+    /// on the catalog counts as written, so nothing hears a cancel (NET-7), and what can't be listed or deleted
+    /// is logged as a warning, not thrown, and left for the next Close Out.
     /// </summary>
     public async Task<int> WriteAsync(CancellationToken cancellationToken)
     {
@@ -58,7 +61,7 @@ public sealed partial class PhoneCatalog(
         var thumbs = Path.Combine(_paths.Outbox, ThumbsFolder);
         Directory.CreateDirectory(thumbs);
 
-        // Thumbnails first and catalog.json last, the order Build Plan 7.2 uploads them in. A movie entered by
+        // Thumbnails first and then catalog.json, the order Build Plan 7.2 uploads them in. A movie entered by
         // hand has no TMDB ID, and so no thumbnail.
         var listed = new List<ListedMovie>(movies.Count);
         foreach (var movie in movies)
@@ -73,6 +76,7 @@ public sealed partial class PhoneCatalog(
             listed);
         await WholeFile.WriteAsync(Path.Combine(_paths.Outbox, CatalogFileName), JsonSerializer.SerializeToUtf8Bytes(catalog, Json), cancellationToken);
         LogWritten(logger, catalog.Movies.Count);
+        DeleteUnnamed(thumbs, catalog.Movies); // takes no token: the catalog is written, whatever happens next (NET-7)
         return catalog.Movies.Count;
     }
 
@@ -129,9 +133,9 @@ public sealed partial class PhoneCatalog(
         return fileName;
     }
 
-    // The last thumbnail written to the outbox for a movie the data folder has none for, or null. Neither a
-    // file a crash left unfinished, whose name ends in .partial, nor one from before ADR-0019, such as 948.jpg,
-    // matches.
+    // The last thumbnail written to the outbox for a movie the data folder has none for, or null. There's more than
+    // one only when a Close Out stopped partway, or couldn't delete the older one. Neither a file a crash left
+    // unfinished, whose name ends in .partial, nor one from before ADR-0019, such as 948.jpg, matches.
     private static string? NewestThumb(int tmdbId, string thumbs) =>
         Path.GetFileName(Directory.EnumerateFiles(thumbs, ThumbNameFor(tmdbId, "*")).MaxBy(File.GetLastWriteTimeUtc));
 
@@ -148,9 +152,61 @@ public sealed partial class PhoneCatalog(
         return new ListedMovie(movie.Title, movie.Year, movie.Rating, movie.Minutes, movie.Genres, path, [.. upcs]);
     }
 
+    // The thumbs folder keeps only what catalog.json names, so a picture that a TMDB refresh replaced doesn't outlast
+    // TMDB's six months there (ADR-0018, ADR-0019). Only the files right in the folder go, so a folder in it stays,
+    // with whatever it holds. Names compare without regard to case, as Windows compares them: a thumbnail renamed in
+    // other capitals counted as there when CopyThumbAsync looked, so it's the one catalog.json names. The catalog is
+    // written by now, so a folder that can't be listed is logged, not thrown.
+    private void DeleteUnnamed(string thumbs, IReadOnlyList<ListedMovie> movies)
+    {
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(thumbs);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            LogNotListed(logger, e, thumbs);
+            return;
+        }
+
+        var named = movies.Select(movie => Path.GetFileName(movie.Thumb)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files.Where(file => !named.Contains(Path.GetFileName(file))))
+        {
+            TryDelete(file);
+        }
+    }
+
+    // As Backups deletes an old backup: one that can't go is logged, and the rest still do (GEN-7).
+    private void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            LogNotDeleted(logger, e, file);
+            return;
+        }
+
+        LogDeleted(logger, file);
+    }
+
     // Information (OBS-3): a Close Out step, and how many movies the phones will know.
     [LoggerMessage(Level = LogLevel.Information, Message = "Wrote the phone catalog to the outbox: movies {Movies}")]
     private static partial void LogWritten(ILogger logger, int movies);
+
+    // Information (OBS-3), as for an old backup, so the log says which went.
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {File}, which catalog.json doesn't name")]
+    private static partial void LogDeleted(ILogger logger, string file);
+
+    // Warnings (OBS-3): handled, since the catalog is written, but an old picture may still be there.
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't delete {File}, which catalog.json doesn't name, such as when another program has it open; the next Close Out tries again")]
+    private static partial void LogNotDeleted(ILogger logger, Exception exception, string file);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't list the thumbnails in {Folder}, such as after its permissions were changed by hand, so any that catalog.json doesn't name are still there; the next Close Out tries again")]
+    private static partial void LogNotListed(ILogger logger, Exception exception, string folder);
 
     // What the read gives each movie: the TMDB ID that starts its thumbnail's name, what catalog.json lists, and
     // the UPC of each of its cases that has one and isn't retired, repeats and all.
