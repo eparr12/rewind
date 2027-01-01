@@ -29,13 +29,24 @@ export async function answer(request, response, phone, catalog) {
     return;
   }
 
-  const path = await find(request.url, phone, catalog);
-  if (path === null) {
-    response.writeHead(404).end();
-    return;
+  try {
+    const path = await find(request.url, phone, catalog);
+    if (path === null) {
+      response.writeHead(404).end();
+    } else {
+      await send(path, request, response);
+    }
+  } catch (error) {
+    // One file it can't read, such as one another program has open, doesn't stop it from serving the others.
+    console.error(`Couldn't read ${request.url}.`, error);
+    response.writeHead(500).end();
   }
+}
 
+// Reads the whole file before it answers anything, or it would be too late for a 500.
+async function send(path, request, response) {
   const { mtime, size } = await stat(path);
+  const content = await readFile(path);
   const etag = `"${mtime.getTime().toString(36)}-${size.toString(36)}"`;
   response.setHeader('ETag', etag);
   response.setHeader('Vary', 'Accept-Encoding');
@@ -50,7 +61,7 @@ export async function answer(request, response, phone, catalog) {
     response.setHeader('Content-Type', type);
   }
 
-  response.writeHead(200, { 'Content-Length': size, 'Last-Modified': mtime.toUTCString() }).end(await readFile(path));
+  response.writeHead(200, { 'Content-Length': size, 'Last-Modified': mtime.toUTCString() }).end(content);
 }
 
 // The file an address means, or null. Its name has to be in its folder's own list, letter for letter, so nothing

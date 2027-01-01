@@ -1,7 +1,8 @@
 // tools/serve-phone.js: that it answers as the NAS does, and serves nothing it shouldn't.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -32,7 +33,7 @@ describe('serve-phone', () => {
   after(async () => {
     server.close();
     server.closeAllConnections();
-    await rm(folder, { recursive: true });
+    await rm(folder, { recursive: true, maxRetries: 20, retryDelay: 100 });
   });
 
   // Sends the path as it is. fetch would take the .. out of one first.
@@ -133,6 +134,21 @@ describe('serve-phone', () => {
     catalog = join(folder, 'nowhere');
 
     assert.equal((await ask('/catalog.json')).status, 404);
+  });
+
+  test('answer_ForAFileItCantRead_Is500', async t => {
+    t.mock.method(fs, 'readFile', () => Promise.reject(new Error('Another program has it open.')));
+    syncBuiltinESMExports(); // gives the stand-in to serve-phone.js too
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const log = t.mock.method(console, 'error', () => {});
+
+    const got = await ask('/app.js');
+
+    assert.deepEqual([got.status, got.body], [500, '']);
+    assert.equal(log.mock.callCount(), 1);
   });
 
   test('answer_ToAPost_Is405', async () => {
