@@ -56,7 +56,8 @@ jobs:
             -I "$fw/Inc" tests/firmware/test_proto.c "$fw/Src/proto.c" -o /tmp/test_proto
           /tmp/test_proto
 
-      # Every .js file is an ES module: the register's keyboard.js and, from 7.3, the phone app.
+      # The register's keyboard.js, the phone app, and its server and tests are ES modules. The app's
+      # sw.js runs as a plain script, and it's a good module too.
       # On its own, node --check passes a broken module it can't tell is one, so each file goes
       # in explicitly as a module.
       - name: Check JavaScript syntax
@@ -65,6 +66,10 @@ jobs:
             echo "$f"
             node --input-type=module --check < "$f"
           done
+
+      # In the runner's own Node and Chrome, with nothing from npm. Without a browser, they fail here.
+      - name: Run phone app tests
+        run: node --test "tests/phone/*.test.js"
 
       # A docs pull request's diff is what this script prints. A file it can't read has to be an
       # error, or git diff would show a changed file as unchanged.

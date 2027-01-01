@@ -4,7 +4,7 @@ Rewind includes files from other projects. Their licenses travel with those file
 
 ## 98.css
 
-`src/Rewind.UI/wwwroot/css/98.css` is copied from [98.css](https://github.com/jdan/98.css) v0.1.21.
+`src/Rewind.UI/wwwroot/css/98.css` and `phone/98.css` are copied from [98.css](https://github.com/jdan/98.css) v0.1.21.
 
 > Copyright 2020 Jordan Scales
 >
@@ -16,11 +16,11 @@ Rewind includes files from other projects. Their licenses travel with those file
 
 ## Pixelated MS Sans Serif fonts
 
-The `ms_sans_serif` font files in `src/Rewind.UI/wwwroot/css` come with 98.css. They are converted from two FontStructions by “lou”, both licensed under [Creative Commons Attribution-ShareAlike 3.0](https://creativecommons.org/licenses/by-sa/3.0/):
+The `ms_sans_serif` font files in `src/Rewind.UI/wwwroot/css` and `phone` come with 98.css. They are converted from two FontStructions by “lou”, both licensed under [Creative Commons Attribution-ShareAlike 3.0](https://creativecommons.org/licenses/by-sa/3.0/):
 
 - [MS Sans Serif](https://fontstruct.com/fontstructions/show/1384746)
 - [MS Sans Serif Bold](https://fontstruct.com/fontstructions/show/1384862)
 
 ## TMDB's logo
 
-`src/Rewind.UI/wwwroot/img/tmdb-logo.svg` is TMDB's own logo, unchanged: “Alt short (blue)” from [its logos page](https://www.themoviedb.org/about/logos-attribution). Help > About shows it to credit [TMDB](https://www.themoviedb.org/), as TMDB's terms ask of an app that uses its API. It belongs to TMDB, and Rewind's own license doesn't cover it.
+`src/Rewind.UI/wwwroot/img/tmdb-logo.svg` and `phone/tmdb-logo.svg` are TMDB's own logo, unchanged: “Alt short (blue)” from [its logos page](https://www.themoviedb.org/about/logos-attribution). Help > About and the phone app's About show it to credit [TMDB](https://www.themoviedb.org/), as TMDB's terms ask of an app that uses its API. It belongs to TMDB, and Rewind's own license doesn't cover it.
