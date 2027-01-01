@@ -289,23 +289,20 @@ describeApp('refresh', setUp => {
     await app.until('Try Again', offersTryAgain);
   });
 
+  // With no catalog anywhere, Try Again is there only once the app has stopped asking.
   test('Refresh_AskedForWhileAnotherWaits_AsksOnceMoreAfterwards', async t => {
-    const { nas, phone } = await setUp(t, [{ title: 'Jaws' }]);
-    await visitOnce(phone, nas);
-    nas.asked.length = 0;
+    const { nas, phone } = await setUp(t);
     nas.instead.set('/catalog.json', neverAnswer);
     const app = await phone.open(nas.address, { before: holdTimeLimits });
     await until('the NAS is asked', () => nas.timesAskedFor('/catalog.json') > 0);
     await app.run(comeOnline);
     await app.run(comeOnline);
     nas.instead.clear();
-    await nas.closeOut([{ title: 'Jaws' }, { title: 'Rocky II' }]);
 
     await app.run(passTheLastLimit);
 
-    await app.until('the new catalog', dateIs, 'Fri, Jan 1');
-    await refreshTwice(app, nas);
-    assert.equal(nas.timesAskedFor('/catalog.json'), 4); // the one that waited, the one after it, and refreshTwice's
+    await app.until('Try Again', offersTryAgain);
+    assert.equal(nas.timesAskedFor('/catalog.json'), 2);
   });
 });
 

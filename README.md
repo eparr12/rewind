@@ -350,7 +350,7 @@ Nothing puts the app on the NAS yet. That's for the pull request that has Close 
 
 ### Try it
 
-It takes Node 22 or later (`winget install OpenJS.NodeJS.LTS`) and a folder with a `catalog.json` and its `thumbs`, such as the outbox of a scratch `Paths__Root` after a Close Out.
+It takes Node 22.7 or later (`winget install OpenJS.NodeJS.LTS`) and a folder with a `catalog.json` and its `thumbs`, such as the outbox of a scratch `Paths__Root` after a Close Out.
 
 On this PC:
 
@@ -415,7 +415,7 @@ dotnet format --verify-no-changes
 node --test "tests/phone/*.test.js"
 ```
 
-They need Node 22 or later (`winget install OpenJS.NodeJS.LTS`), Chrome or Edge, and nothing from npm. They open the app in a browser that shows no window, with a profile of its own, and serve it a made-up catalog from this PC. They never go near the NAS. With no browser, the ones that need it skip, but on CI that's a failure.
+They need Node 22.7 or later (`winget install OpenJS.NodeJS.LTS`), Chrome or Edge, and nothing from npm. They open the app in a browser that shows no window, with a profile of its own, and serve it a made-up catalog from this PC. They never go near the NAS. With no browser, the ones that need it skip, but on CI that's a failure.
 
 The tests that copy to a real SFTP server start OpenSSH's own, with `tools/test-nas.sh`. That takes Linux, so they skip on Windows, and run on CI and in WSL. To run them on this PC:
 
