@@ -102,22 +102,67 @@ public sealed class BackupDriveTests
         Assert.Equal(NotTonightsBackup, await File.ReadAllBytesAsync(copy, ct));
     }
 
-    // Such as a copy made by hand that a full drive cut short. Tonight's is shorter on the drive, and last week's longer.
+    // Such as a copy made by hand that a full drive cut short. The register's is whole, so there's nothing for anyone to
+    // put right, and the log has no warning.
     [Fact]
-    public async Task CopyAsync_FilesOfBackupsNamesAndOtherLengths_AreReplaced()
+    public async Task CopyAsync_ShorterFileOnTheDrive_IsReplacedWithoutAWarning()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
-        await PutBackupAsync(rewind, LastWeek, LastWeeksBackup, ct);
         await PutBackupAsync(rewind, Tonight, TonightsBackup, ct);
         var drive = rewind.Drives.PlugInBackupDrive("E");
-        var tonights = await PutOnDriveAsync(rewind, drive, Tonight, HalfABackup, ct);
-        var lastWeeks = await PutOnDriveAsync(rewind, drive, LastWeek, [.. LastWeeksBackup, .. HalfABackup], ct);
+        var onDrive = await PutOnDriveAsync(rewind, drive, Tonight, HalfABackup, ct);
+        var log = new ListLogger<BackupDrive>();
 
-        await DriveFor(rewind).CopyAsync(ct);
+        await DriveFor(rewind, log).CopyAsync(ct);
 
-        Assert.Equal(TonightsBackup, await File.ReadAllBytesAsync(tonights, ct));
-        Assert.Equal(LastWeeksBackup, await File.ReadAllBytesAsync(lastWeeks, ct));
+        Assert.Equal(TonightsBackup, await File.ReadAllBytesAsync(onDrive, ct));
+        Assert.Equal([LogLevel.Information], log.Entries.Select(entry => entry.Level));
+    }
+
+    // ADR-0022: Rewind never changes a backup once it's made, so here it's the register's that has lost something, as on
+    // a failing disk. The drive's may be the last good one, so it stays. The copy hasn't failed, and the log has one
+    // warning.
+    [Fact]
+    public async Task CopyAsync_LongerFileOnTheDrive_IsLeftAloneWithOneWarning()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await PutBackupAsync(rewind, Tonight, HalfABackup, ct);
+        var drive = rewind.Drives.PlugInBackupDrive("E");
+        var onDrive = await PutOnDriveAsync(rewind, drive, Tonight, TonightsBackup, ct);
+        var log = new ListLogger<BackupDrive>();
+
+        var copy = await DriveFor(rewind, log).CopyAsync(ct);
+
+        Assert.Equal(TonightsBackup, await File.ReadAllBytesAsync(onDrive, ct));
+        Assert.Equal((DriveCopyStatus.NothingToCopy, 0), (copy.Status, copy.Files));
+        Assert.Equal(
+            [
+                (LogLevel.Warning, $"{Tonight} is 3 bytes on the register and 7 on the backup drive {drive}, so one of the two isn't as Rewind made it. The longer one stays. If nobody has opened either, the register's disk may be failing", (Exception?)null),
+                (LogLevel.Information, $"The backup drive {drive} had every backup already", null),
+            ],
+            log.Entries);
+    }
+
+    // E got the backup only once it was damaged, so its copy is as short as the register's. F has had it since before
+    // that.
+    [Fact]
+    public async Task CopyAsync_LongerFileOnOneOfTwoDrives_WarnsOfThatDriveOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await PutBackupAsync(rewind, Tonight, HalfABackup, ct);
+        var e = rewind.Drives.PlugInBackupDrive("E");
+        var f = rewind.Drives.PlugInBackupDrive("F");
+        await PutOnDriveAsync(rewind, e, Tonight, HalfABackup, ct);
+        await PutOnDriveAsync(rewind, f, Tonight, TonightsBackup, ct);
+        var log = new ListLogger<BackupDrive>();
+
+        await DriveFor(rewind, log).CopyAsync(ct);
+
+        var warning = Assert.Single(log.Entries, entry => entry.Level >= LogLevel.Warning);
+        Assert.StartsWith($"{Tonight} is 3 bytes on the register and 7 on the backup drive {f}, ", warning.Message, StringComparison.Ordinal);
     }
 
     // The README says to keep the scanner driver's installer with the backups, and SQLite leaves a -wal file beside a

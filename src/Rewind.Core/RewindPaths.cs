@@ -9,14 +9,29 @@ public sealed class RewindPaths
     /// <summary>The settings section these paths are read from.</summary>
     public const string SectionName = "Paths";
 
+    /// <summary>
+    /// The name of the root folder on the register. No other root folder can have it, in any capitals
+    /// (ADR-0022).
+    /// </summary>
+    public const string DefaultRootName = "Rewind";
+
     /// <summary>The root folder on the register.</summary>
-    public const string DefaultRoot = @"C:\Rewind";
+    public const string DefaultRoot = $@"C:\{DefaultRootName}";
 
     // Both, whatever the OS: the register's paths are Windows paths, and CI runs on Linux.
     private static readonly char[] FolderSeparators = ['\\', '/'];
 
-    /// <summary>The folder everything else lives under. It must be a full path.</summary>
+    /// <summary>
+    /// The folder everything else lives under. It must be a full path, and only the register's can be
+    /// named Rewind (ADR-0022).
+    /// </summary>
     public string Root { get; set; } = DefaultRoot;
+
+    /// <summary>
+    /// The root folder's own name, such as RewindDev for C:\RewindDev, and for C:\RewindDev\ too. Its
+    /// folder on the backup drive has the same name. Only for a root that's a full path.
+    /// </summary>
+    public string RootName => Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(Root)));
 
     /// <summary>The folder that holds the database.</summary>
     public string Data => Path.Combine(Root, "data");
