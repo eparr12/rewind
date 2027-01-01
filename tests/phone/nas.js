@@ -110,7 +110,7 @@ export class Nas {
   async stop() {
     this.#server.close();
     this.#server.closeAllConnections();
-    await rm(this.#folder, { recursive: true });
+    await rm(this.#folder, { recursive: true, maxRetries: 20, retryDelay: 100 });
   }
 
   #take(request, response) {

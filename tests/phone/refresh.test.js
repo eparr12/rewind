@@ -212,9 +212,10 @@ describeApp('refresh', setUp => {
     assert.equal(await shown(app, '#needs-updating'), null);
     await nas.closeOut([{ title: 'Jaws' }], 2);
 
-    await refreshTwice(app, nas);
+    await app.run(comeOnline);
 
-    assert.equal(await shown(app, '#needs-updating'), 'This app needs updating. Close it, then open it again.');
+    const line = await until('it says so', () => shown(app, '#needs-updating'));
+    assert.equal(line, 'This app needs updating. Close it, then open it again.');
   });
 
   test('Open_WithOnlyAVersionItDoesntKnow_SaysToOpenItAgain', async t => {

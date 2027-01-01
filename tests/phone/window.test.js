@@ -106,7 +106,7 @@ describeApp('window', setUp => {
     assert.match(text,
       /This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB\./);
     assert.match(text, new RegExp(`Version ${await nas.stamp()}`));
-    assert.ok(await app.run(() => document.querySelector('#about img').naturalWidth > 0), 'TMDB\'s logo isn\'t there');
+    await app.until('TMDB\'s logo is there', () => document.querySelector('#about img').naturalWidth > 0);
   });
 
   test('Ok_InAbout_ClosesIt', async t => {
@@ -155,6 +155,7 @@ describeApp('window', setUp => {
   test('Window_BetweenAClockAndAHomeBar_CoversNeither', async t => {
     const { nas, phone } = await setUp(t);
     const app = await phone.open(nas.address);
+    await app.until('Try Again', offersTryAgain);
 
     const insets = { top: 47, right: 20, bottom: 34, left: 10 };
     await app.send('Emulation.setSafeAreaInsetsOverride', { insets });
