@@ -4,7 +4,7 @@
 // The first eight hex digits of a SHA-256 over the files below, one after another. A phone looks for a new version only
 // by whether this file has changed, so a change to any of those has to change it too: the phone app's tests fail, and
 // give the right stamp, when this one is stale.
-const stamp = 'a7e9ec81';
+const stamp = '430ca56e';
 
 const files = [
   'index.html',

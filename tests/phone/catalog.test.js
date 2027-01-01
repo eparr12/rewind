@@ -34,13 +34,15 @@ for (const [typed, title] of [
   ['wall e', 'WALL·E'],
   ['off face', 'Face/Off'],
 
-  // The spaces dropped from both.
+  // With spaces dropped, from all of it or from a part.
   ['spiderman', 'Spider-Man'],
   ['spiderman', 'Spider Man'],
   ['therock', 'The Rock'],
   ['newhope', 'Star Wars: A New Hope'],
+  ['starwars hope', 'Star Wars: A New Hope'],
+  ['diehard vengeance', 'Die Hard: With a Vengeance'],
 
-  // Roman numerals are numbers too, on either side.
+  // Roman numerals are numbers too, and so are one to thirteen in words, on either side.
   ['rocky 2', 'Rocky II'],
   ['rocky ii', 'Rocky 2'],
   ['rocky2', 'Rocky II'],
@@ -48,6 +50,12 @@ for (const [typed, title] of [
   ['star wars 4', 'Star Wars: Episode IV - A New Hope'],
   ['star wars iv', 'Star Wars: Episode 4 - A New Hope'],
   ['friday the 13th 10', 'Friday the 13th Part X'],
+  ['1 flew over', 'One Flew Over the Cuckoo\'s Nest'],
+  ['seven', 'Se7en'],
+  ['nine to five', '9 to 5'],
+  ['oceans 11', 'Ocean\'s Eleven'],
+  ['12 monkeys', 'Twelve Monkeys'],
+  ['oceans 13', 'Ocean\'s Thirteen'],
 ]) {
   test(`matches_${typed}_Finds ${title}`, () => {
     assert.equal(matches(searchable(title), searchable(typed)), true);
