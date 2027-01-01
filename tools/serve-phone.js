@@ -38,7 +38,7 @@ export async function answer(request, response, phone, catalog) {
     }
   } catch (error) {
     // One file it can't read, such as one another program has open, doesn't stop it from serving the others.
-    console.error(`Couldn't read ${request.url}.`, error);
+    console.error('Couldn\'t read %s.', request.url, error);
     response.writeHead(500).end();
   }
 }

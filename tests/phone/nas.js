@@ -116,7 +116,7 @@ export class Nas {
   #take(request, response) {
     this.asked.push(request.url);
     const act = this.instead.get(request.url) ?? this.instead.get('*');
-    return act === undefined ? answer(request, response, this.#phone, this.#outbox) : act(request, response);
+    return typeof act === 'function' ? act(request, response) : answer(request, response, this.#phone, this.#outbox);
   }
 }
 

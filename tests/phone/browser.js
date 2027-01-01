@@ -79,7 +79,10 @@ export class Browser {
 
   #hear({ id, result, error, method, params, sessionId }) {
     if (id === undefined) {
-      this.#listeners.get(sessionId)?.(method, params);
+      const hear = this.#listeners.get(sessionId);
+      if (typeof hear === 'function') {
+        hear(method, params);
+      }
       return;
     }
 
