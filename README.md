@@ -190,7 +190,7 @@ The status bar shows the day of the newest backup, such as **Last backup: Fri, O
 
 A night nobody closed out ends by itself at the first member card scanned at Checkout more than 16 hours after it opened, such as at the next movie night. That card opens a new night, where each member draws a late-fee card again, and a late fee left unpaid on the old night is never charged ([ADR-0014](docs/adr/0014-a-night-nobody-closed-ends-at-the-next-nights-first-card.md)). Nothing is backed up then: the new night's Close Out backs up both, and the log has a warning that names the night that ended by itself and when it opened (see [Logs](#logs)).
 
-Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). From the outbox it goes to [the NAS](#the-nas), once that's set up, for the phone app of Build Plan 7.3. [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
+Close Out also writes the phone catalog to `C:\Rewind\outbox`: `catalog.json`, which lists every movie with a case that isn't retired, and a small poster for each in `outbox\thumbs`. It holds movies only, never anything about the family (SEC-2). From the outbox it goes to [the NAS](#the-nas), once that's set up, for [the phone app](#the-phone-app). [catalog-json.md](src/Rewind.Core/CloseOut/catalog-json.md) sets out its format.
 
 Once the new `catalog.json` is in place, Close Out deletes every file in `outbox\thumbs` that the catalog doesn't name, such as a poster that a TMDB refresh has replaced ([ADR-0019](docs/adr/0019-a-thumbnails-name-changes-with-its-picture.md)). So don't keep anything of your own in that folder.
 
@@ -335,6 +335,51 @@ Each member's Staff Picks shelf comes with the member, from the moment they're a
 - **Stuck? The clerk handbook has the steps.** That's `docs/handbook/handbook.html`, printed on one sheet.
 - **TMDB's logo and notice:** TMDB asks every app that uses its API to show both. The logo is TMDB's own file, unchanged, since TMDB doesn't allow a change of its color or shape (see [Third-party notices](THIRD-PARTY-NOTICES.md)).
 
+## The phone app
+
+The phone app answers "Do we own it?" in a thrift store with no signal. It's a web page in [phone](phone) that a phone saves the first time it opens it, along with the phone catalog: every movie we own, with its picture, and a search box over the list. It's read-only, and it knows nothing but the movies (SEC-2).
+
+- **The search** finds a title by any part of its words, in any order, whatever the capitals, accents and punctuation, or by its words run together: `spiderman` finds Spider-Man. It reads & as "and", and II to X as numbers too, so `rocky 2` finds Rocky II.
+- **It opens on what the phone has saved,** so it needs no signal. Then it asks the NAS for a newer catalog, and saves that with its pictures. It asks again whenever it comes back into view or the phone comes back online. That takes Tailscale on the phone, at home too. With no answer within 15 seconds, the phone keeps what it has. [ADR-0023](docs/adr/0023-the-phone-app-opens-on-what-it-has-saved.md) has the reasons.
+- **The date at the bottom is the day of the Close Out that wrote the catalog,** not the day the phone last asked for it. A movie shelved after that isn't in it.
+- **A new version of the app shows the second time a phone opens it.** The first time, the phone runs the version it has and saves the new one. The version is in the box that the ? opens, so two phones can be compared.
+
+It needs iOS 16 or later, or Chrome 108 or later on Android. On an iPhone, it has to be on the Home Screen: after seven days of use without a visit, Safari deletes what a web page has saved, but never what an app on the Home Screen has ([WebKit's policy](https://webkit.org/tracking-prevention/)).
+
+Nothing puts the app on the NAS yet. That's for the pull request that has Close Out send it.
+
+### Try it
+
+It takes Node 22 or later (`winget install OpenJS.NodeJS.LTS`) and a folder with a `catalog.json` and its `thumbs`, such as the outbox of a scratch `Paths__Root` after a Close Out.
+
+On this PC:
+
+1. Serve the app with that folder's catalog. Only this PC can reach it, on port 8090 unless another number follows the folder:
+
+   ```
+   node tools/serve-phone.js C:\RewindDev\outbox
+   ```
+
+2. Open `http://127.0.0.1:8090` in Chrome or Edge. Press F12, then Ctrl+Shift+M for the device toolbar, and pick a phone.
+3. Press Ctrl+C in the terminal, then reload the page. It still opens and searches.
+
+On a phone, with Tailscale on both:
+
+1. Start the server as above. Then, in an administrator's terminal, let Tailscale pass it on. A phone saves an app only from an https address, and that's what this makes. Only our own Tailscale network can open it:
+
+   ```
+   tailscale serve --bg --https=8444 http://127.0.0.1:8090
+   ```
+
+2. Open the address it prints on the phone, and add the page to the Home Screen: **Share**, then **Add to Home Screen** in Safari, or **Add to Home screen** in Chrome's menu.
+3. Open it once from its icon while the phone is still connected. On an iPhone, an app on the Home Screen doesn't share Safari's storage, so the visit in Safari doesn't count.
+4. Turn on airplane mode, swipe the app away, and open it from its icon again. It opens and searches.
+5. Afterwards, delete the app from the phone and stop passing it on: `tailscale serve --https=8444 off`.
+
+### Change it
+
+There's no build step: the files in `phone` are what the phone gets. After changing any of them, run [the phone app's tests](#test). One fails, and says which stamp to put in `phone/sw.js`. A phone looks for a new version only by whether `sw.js` has changed, so without the new stamp it would never get the change. A new file goes in `phone` itself, not in a folder, and into the list in `sw.js`.
+
 ## Screen size
 
 Rewind is laid out for 1024 × 768 (UI-8). On a bigger monitor, set the zoom in `src/Rewind.Register/appsettings.json` to a whole number, such as 2 to draw everything twice as large. Whole numbers keep the pixel fonts sharp.
@@ -362,7 +407,15 @@ dotnet test
 dotnet format --verify-no-changes
 ```
 
-`dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks `keyboard.js` with Node, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one. When a tag is pushed, it first checks that the tag matches Rewind's version. [ci.yml](.github/workflows/ci.yml) has those commands.
+`dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks the JavaScript files with Node, runs the phone app's tests, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one. When a tag is pushed, it first checks that the tag matches Rewind's version. [ci.yml](.github/workflows/ci.yml) has those commands.
+
+[The phone app](#the-phone-app) has tests of its own, on Node's test runner:
+
+```
+node --test "tests/phone/*.test.js"
+```
+
+They need Node 22 or later (`winget install OpenJS.NodeJS.LTS`), Chrome or Edge, and nothing from npm. They open the app in a browser that shows no window, with a profile of its own, and serve it a made-up catalog from this PC. They never go near the NAS. With no browser, the ones that need it skip, but on CI that's a failure.
 
 The tests that copy to a real SFTP server start OpenSSH's own, with `tools/test-nas.sh`. That takes Linux, so they skip on Windows, and run on CI and in WSL. To run them on this PC:
 

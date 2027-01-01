@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <!-- viewport-fit=cover gives the page the whole screen. app.css keeps the window clear of the clock and home bar. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#008080" />
+  <title>Rewind Video</title>
+  <link href="manifest.json" rel="manifest" />
+  <link href="icon-192.png" rel="icon" />
+  <link href="icon-180.png" rel="apple-touch-icon" />
+  <link href="98.css" rel="stylesheet" />
+  <link href="app.css" rel="stylesheet" />
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <div class="window app">
+    <div class="title-bar">
+      <div class="title-bar-text">Rewind Video</div>
+      <div class="title-bar-controls">
+        <button id="about-button" class="help" type="button" aria-label="About Rewind Video"></button>
+      </div>
+    </div>
+
+    <div class="window-body app-body">
+      <!-- A form, so the keyboard has a Search key. The rest keeps the phone from changing what's typed. -->
+      <form id="search">
+        <label for="typed">Do we own it?</label>
+        <div class="field-row">
+          <input id="typed" type="search" enterkeyhint="search" placeholder="Part of the title"
+                 autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          <button id="clear" type="button">Clear</button>
+        </div>
+      </form>
+
+      <p id="needs-updating" hidden>This app needs updating. Close it, then open it again.</p>
+
+      <div id="list" class="sunken-panel">
+        <ul id="movies"></ul>
+        <div id="no-movies" hidden>
+          <p id="message"></p>
+          <button id="try-again" type="button" hidden>Try Again</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <p id="count" class="status-bar-field"></p>
+      <p id="date" class="status-bar-field"></p>
+    </div>
+  </div>
+
+  <dialog id="about" class="window" aria-labelledby="about-title">
+    <div class="title-bar">
+      <div id="about-title" class="title-bar-text">About Rewind Video</div>
+    </div>
+    <form class="window-body" method="dialog">
+      <p>Every movie we own, for when there's no signal.</p>
+      <!-- TMDB's credit, as in Help > About: its unchanged logo on its own dark blue, and its notice word for word. -->
+      <img src="tmdb-logo.svg" width="162" height="21" alt="TMDB" />
+      <p>This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.</p>
+      <p id="version"></p>
+      <button>OK</button>
+    </form>
+  </dialog>
+</body>
+</html>

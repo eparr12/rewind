@@ -1,0 +1,167 @@
+/* 98.css draws every control (UI-1), for a mouse. This has the layout, and the sizes a finger and a phone's screen
+   need: text half as big again, and nothing to tap under 44 px either way. CSS zoom would be shorter, but it leaves
+   some text small on some iPhones (WebKit bugs 272339 and 272351). */
+
+/* The Windows 98 desktop, which shows only behind the iPhone's clock and home bar. */
+body {
+  box-sizing: border-box;
+  height: 100dvh;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #008080;
+  -webkit-text-size-adjust: 100%; /* or Safari makes the text bigger when the phone's on its side */
+  text-size-adjust: 100%;
+}
+
+/* 16.5 px is 98.css's 11, half as big again. Safari zooms the page in on a text box under 16. */
+.window,
+.title-bar,
+button,
+input[type="search"],
+label {
+  font-size: 16.5px;
+}
+
+p {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere; /* a title with no space in it, or whatever was typed */
+}
+
+.title-bar {
+  padding: 5px 4px 5px 5px;
+}
+
+button {
+  min-width: 76px;
+  min-height: 46px;
+}
+
+/* The one window fills the screen, and only its list scrolls. */
+.app {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+/* The "?" stays the size of a title bar's button. The area around it that takes a touch is bigger. */
+.title-bar-controls button[aria-label].help {
+  position: relative;
+  min-width: 26px;
+  min-height: 23px;
+  background-position: center;
+  background-size: 8px 12px;
+}
+
+.title-bar-controls .help::before {
+  position: absolute;
+  inset: -8px -4px -14px -14px;
+  content: "";
+}
+
+#search label {
+  margin-bottom: 6px;
+}
+
+#typed {
+  flex: 1;
+  height: 46px;
+  padding: 3px 8px;
+}
+
+#list {
+  flex: 1;
+}
+
+#movies {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#movies li {
+  display: flex;
+  gap: 10px;
+  padding: 6px;
+  border-bottom: 1px solid #dfdfdf;
+}
+
+#movies li[hidden] {
+  display: none;
+}
+
+/* A poster is two by three. A movie with no picture keeps the gray box. */
+.picture,
+.picture img {
+  flex: none;
+  width: 48px;
+  height: 72px;
+}
+
+.picture {
+  background: silver;
+}
+
+.picture img {
+  display: block;
+}
+
+.movie-title {
+  margin: 3px 0;
+  font-weight: bold;
+  line-height: 1.15;
+}
+
+#no-movies {
+  padding: 16px;
+}
+
+#try-again {
+  margin-top: 14px;
+}
+
+.status-bar-field {
+  min-height: 23px; /* so the bar is as tall before there's a catalog to count */
+  padding: 1.5px 6px;
+}
+
+/* As in Windows 98, nothing dims behind a dialog. */
+#about {
+  width: 334px;
+  border: none;
+  color: inherit;
+}
+
+#about::backdrop {
+  background: none;
+}
+
+#about .window-body {
+  margin: 13px 13px 14px;
+}
+
+/* TMDB's own dark blue, since its green letters can't be seen on silver. */
+#about img {
+  display: block;
+  margin: 14px 0 10px;
+  padding: 7.5px 10.5px;
+  background: #0d253f;
+}
+
+#version {
+  margin: 15px 0 13px;
+}
+
+#about button {
+  display: block;
+  margin: 0 auto;
+}
