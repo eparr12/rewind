@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 const limit = 10_000; // milliseconds a test waits for what it expects, or for the browser to do something
+const startLimit = 60_000; // and for the browser to start, which can take over 10 seconds on CI
 const pollEvery = 10;
 const timeZone = 'America/New_York'; // the phones', whatever this PC's is
 const language = 'de-DE'; // the phones' too, since the app reads the same in any
@@ -28,12 +29,12 @@ export function findBrowser() {
 }
 
 // Waits until a check gives something other than null, undefined or false, and gives that back.
-export async function until(what, check) {
-  const end = Date.now() + limit;
+export async function until(what, check, within = limit) {
+  const end = Date.now() + within;
   let found = await check();
   while (found === null || found === undefined || found === false) {
     if (Date.now() > end) {
-      throw new Error(`Waited ${limit / 1000} seconds, and still not: ${what}`);
+      throw new Error(`Waited ${within / 1000} seconds, and still not: ${what}`);
     }
     await new Promise(done => { setTimeout(done, pollEvery); });
     found = await check();
@@ -43,6 +44,7 @@ export async function until(what, check) {
 
 export class Browser {
   #program;
+  #ended;
   #profile;
   #socket;
   #asked = new Map();
@@ -60,7 +62,13 @@ export class Browser {
       '--no-default-browser-check',
       '--disable-sync',
     ], { stdio: ['ignore', 'ignore', 'pipe'] });
-    await browser.#connect();
+    browser.#ended = new Promise(resolve => { browser.#program.once('exit', resolve); });
+    try {
+      await browser.#connect();
+    } catch (error) {
+      await browser.#end(0);
+      throw error;
+    }
     return browser;
   }
 
@@ -68,13 +76,11 @@ export class Browser {
   async #connect() {
     let said = '';
     this.#program.stderr.on('data', data => { said += data; });
-    const address = await until('the browser listens', () => /DevTools listening on (ws:\S+)/.exec(said)?.[1]);
+    const address = await until(
+      'the browser listens', () => /DevTools listening on (ws:\S+)/.exec(said)?.[1], startLimit);
     this.#socket = new WebSocket(address);
     this.#socket.addEventListener('message', event => this.#hear(JSON.parse(event.data)));
-    await new Promise((resolve, reject) => {
-      this.#socket.addEventListener('open', resolve);
-      this.#socket.addEventListener('error', reject);
-    });
+    await until('the browser takes commands', () => this.#socket.readyState === WebSocket.OPEN);
   }
 
   #hear({ id, result, error, method, params, sessionId }) {
@@ -116,9 +122,15 @@ export class Browser {
   }
 
   async stop() {
-    const stopped = new Promise(resolve => { this.#program.once('exit', resolve); });
-    await this.send('Browser.close');
-    await stopped;
+    await Promise.all([this.send('Browser.close'), this.#end(limit)]);
+  }
+
+  // Waits until the browser is gone, and kills it when it's still there after so many milliseconds: a file of tests
+  // can't end before its browser does.
+  async #end(within) {
+    const late = setTimeout(() => this.#program.kill('SIGKILL'), within);
+    await this.#ended;
+    clearTimeout(late);
     await rm(this.#profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 }
