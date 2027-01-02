@@ -30,11 +30,11 @@ public static class RewindCoreServices
     /// Adds Rewind's folders, the database, its backups, with the last one for the status bar, and the startup that
     /// prepares it, the sheets of store labels and member cards, whose numbers the database keeps, the members, the
     /// prices, the concession bar's snacks, the seasonal shelves, the business days, the late-fee draws, the checkout
-    /// counter, the return desk, the watch history, the movies' posters, the catalog search, the phone catalog's writer,
-    /// the copy to the backup drive with the PC's drives it looks among, the copy to our NAS with the connection it goes
-    /// over and that one's settings, when the last copy to the NAS was, for Close Out and the status bar, and Close Out,
-    /// which runs them. Call this before adding any other hosted service: hosted services start in the order they're added,
-    /// and everything else needs the database.
+    /// counter, the return desk, the watch history, the movies' posters, the catalog search, the phone catalog's
+    /// writer, the copy to the backup drive with the PC's drives it looks among, the copy to our NAS with the phone app
+    /// it sends, the connection it goes over and that one's settings, when the last copy to the NAS was, for Close Out
+    /// and the status bar, and Close Out, which runs them. Call this before adding any other hosted service: hosted
+    /// services start in the order they're added, and everything else needs the database.
     /// </summary>
     public static IServiceCollection AddRewindCore(this IServiceCollection services, IConfiguration configuration)
     {
@@ -109,8 +109,10 @@ public static class RewindCoreServices
                 "Nas:Host must be 127.0.0.1, ::1 or localhost when Paths:Root isn't C:\\Rewind, so a test never copies to the store's NAS.")
             .ValidateOnStart(); // NET-11
 
-        // They hold no state: each connection is its caller's, and each copy makes its own.
+        // They hold no state: each connection is its caller's, and each copy makes its own. The phone app is beside the
+        // host's exe, where the host's build puts it (ADR-0024).
         services.AddSingleton<INas, SftpNas>();
+        services.AddSingleton(new PhoneApp(Path.Combine(AppContext.BaseDirectory, PhoneApp.FolderName)));
         services.AddSingleton<NasCopier>();
 
         // One for the whole register, as the backups are: the status bar listens to it for each new copy, so it has to be

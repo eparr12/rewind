@@ -1,11 +1,12 @@
 namespace Rewind.Core.CloseOut;
 
-/// <summary>Whether the NAS has every backup and the phone catalog now, and if not, why (NET-12).</summary>
+/// <summary>Whether the NAS has every backup, the phone app and its catalog now, and if not, why (NET-12).</summary>
 public enum NasCopyStatus
 {
     /// <summary>
-    /// The NAS was given what it was missing, and has every backup and the whole phone catalog now. It may still have
-    /// thumbnails that catalog.json doesn't name, when they couldn't be deleted.
+    /// The NAS was given what it was missing, and has every backup, the phone app and the whole phone catalog now. It
+    /// may still have thumbnails that catalog.json doesn't name, when they couldn't be deleted, and the app it had
+    /// before, when there was none here to send.
     /// </summary>
     Copied,
 

@@ -3,7 +3,7 @@
 
 // The first eight hex digits of a SHA-256 over the files below, one after another. A phone looks for a new version only
 // by whether this file has changed, so a change to any of those has to change it too: the phone app's tests fail, and
-// give the right stamp, when this one is stale.
+// give the right stamp, when this one is stale. A phone checks the files it's sent against it too, in save().
 const stamp = '430ca56e';
 
 const files = [
@@ -37,12 +37,31 @@ self.addEventListener('fetch', event => {
 // app.js asks which version is running, for About.
 self.addEventListener('message', event => event.source.postMessage(stamp));
 
-// 'reload' goes past the browser's own cache. Without it, a new version could save the old app.js and keep it for good,
-// since the NAS sends no Cache-Control and the browser then decides how long a file stays fresh.
+// Saves this version only when the files that came make its stamp (ADR-0024). On the NAS, a power cut can leave one of
+// them empty, and a Close Out that stopped partway leaves some from another version. Once saved, they'd stay for good:
+// the next Close Out puts them right on the NAS, but this file stays the same, so the phone would never fetch them
+// again. When this throws, nothing is saved, the phone goes on with the version it has, and the browser tries again at
+// the next opening.
+//
+// 'reload' goes past the browser's own cache. Without it, a new version could get the old app.js from there, since the
+// NAS sends no Cache-Control and the browser then decides how long a file stays fresh.
 async function save() {
+  const answers = await Promise.all(files.map(file => fetch(file, { cache: 'reload' })));
+  const bodies = await Promise.all(answers.map(answer => answer.clone().arrayBuffer()));
+  if (await stampOf(bodies) !== stamp) {
+    throw new Error(`The files on the NAS aren't the ones version ${stamp} was made from.`);
+  }
+
   const cache = await caches.open(thisApp);
-  await cache.addAll(files.map(file => new Request(file, { cache: 'reload' })));
+  await Promise.all(files.map((file, i) => cache.put(file, answers[i])));
   await self.skipWaiting();
+}
+
+async function stampOf(bodies) {
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await new Blob(bodies).arrayBuffer()))]
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+  return hash.slice(0, 8);
 }
 
 async function takeOver() {

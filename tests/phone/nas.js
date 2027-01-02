@@ -84,10 +84,17 @@ export class Nas {
     return rm(join(this.#outbox, file));
   }
 
+  // Changes one of the app's files and nothing else, so sw.js no longer goes with it. Gives back what the file said.
+  async changeApp(file, change) {
+    const changed = join(this.#phone, file);
+    const before = await readFile(changed, 'utf8');
+    await writeFile(changed, change(before));
+    return before;
+  }
+
   // Puts a new version of the app here: one file with a change, then sw.js with the stamp that goes with it.
   async updateApp(file, change) {
-    const changed = join(this.#phone, file);
-    await writeFile(changed, change(await readFile(changed, 'utf8')));
+    await this.changeApp(file, change);
     const { files, stamp } = await readWorker(this.#phone);
     const worker = join(this.#phone, 'sw.js');
     await writeFile(worker, (await readFile(worker, 'utf8')).replace(stamp, await stampFor(this.#phone, files)));

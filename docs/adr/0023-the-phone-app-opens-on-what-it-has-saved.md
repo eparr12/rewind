@@ -1,6 +1,6 @@
 # ADR-0023: The phone app opens on what it has saved
 
-- **Status:** Accepted
+- **Status:** Accepted, but ADR-0024 decides when a phone saves a new version
 - **Date:** 2026-12-31
 - **Author:** Ethan
 

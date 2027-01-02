@@ -1,6 +1,6 @@
 # catalog.json
 
-The phone catalog's file, and the only thing the phone app shares with Rewind (ARCH-8). Close Out writes it to the outbox, `C:\Rewind\outbox`, beside a `thumbs` folder of small posters (Build Plan 3.5). Once a NAS is set up, Close Out copies both to its `catalog` folder too (Build Plan 7.2), and the phone app reads them from there. [PhoneCatalog.cs](PhoneCatalog.cs) writes them, and [NasCopier.cs](NasCopier.cs) copies them.
+The phone catalog's file, and the only thing the phone app shares with Rewind (ARCH-8). Close Out writes it to the outbox, `C:\Rewind\outbox`, beside a `thumbs` folder of small posters (Build Plan 3.5). Once a NAS is set up, Close Out copies both to its `catalog` folder too, beside the phone app's own files (Build Plan 7.2 and 7.3), and the app reads them from there. [PhoneCatalog.cs](PhoneCatalog.cs) writes them, and [NasCopier.cs](NasCopier.cs) copies them.
 
 ## Example
 

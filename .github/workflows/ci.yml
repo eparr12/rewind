@@ -36,6 +36,11 @@ jobs:
       - name: Build
         run: dotnet build -c Release
 
+      # Close Out sends the NAS the phone app that sits beside Rewind.Register.exe (ADR-0024), so what's
+      # there has to be what the phone app's tests run on. package.json stays in the repo.
+      - name: Check that the phone app ships whole
+        run: diff -r -x package.json phone src/Rewind.Register/bin/Release/net10.0-windows/phone
+
       # Program.cs's #if DEBUG blocks and BuildInfo's Debug branch compile only here. They only
       # have to compile: the tests stay on Release.
       - name: Build Debug

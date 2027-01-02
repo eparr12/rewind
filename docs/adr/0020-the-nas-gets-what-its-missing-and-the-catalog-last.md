@@ -1,6 +1,6 @@
 # ADR-0020: The NAS gets what it's missing, and the catalog last
 
-- **Status:** Accepted
+- **Status:** Accepted, and ADR-0024 adds the phone app to what's sent
 - **Date:** 2026-12-30
 - **Author:** Ethan
 

@@ -38,6 +38,9 @@ public sealed class NasCopierTests
         "list catalog/thumbs",
         $"put catalog/thumbs/{Halloween}",
         $"put catalog/thumbs/{Jaws}",
+        "put catalog/index.html",
+        "put catalog/tmdb-logo.svg",
+        "put catalog/sw.js",
         "put catalog/catalog.json",
         "list catalog/thumbs",
         "delete catalog/thumbs/578.jpg",
@@ -45,15 +48,26 @@ public sealed class NasCopierTests
         "dispose",
     ];
 
-    // A copy to a NAS that has all the rest.
-    private static readonly string[] OnlyTheCatalog =
-        ["connect", "list backups", "list catalog/thumbs", "put catalog/catalog.json", "list catalog/thumbs", "dispose"];
+    // A copy to a NAS that has every backup and thumbnail.
+    private static readonly string[] OnlyTheAppAndTheCatalog =
+    [
+        "connect",
+        "list backups",
+        "list catalog/thumbs",
+        "put catalog/index.html",
+        "put catalog/tmdb-logo.svg",
+        "put catalog/sw.js",
+        "put catalog/catalog.json",
+        "list catalog/thumbs",
+        "dispose",
+    ];
 
     // SSH.NET waits on the real clock, so this wait is real too, and long enough for a server on this PC to answer in.
     private static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1.5);
 
     // ADR-0020: the newest backup first, so a NAS that fills up partway has tonight's, and catalog.json after the last
-    // thumbnail, so it never names one that isn't there. Only then is anything deleted.
+    // thumbnail, so it never names one that isn't there. Between them goes the phone app, with sw.js after the files it
+    // names, since a phone looks for a new version by that one alone (ADR-0024). Only then is anything deleted.
     [Fact]
     public async Task CopyAsync_FirstCopy_SendsTheCatalogLastAndThenDeletes()
     {
@@ -82,9 +96,9 @@ public sealed class NasCopierTests
     }
 
     // By name and length, so nothing on the NAS is ever read back: what it has here is as long as ours, with none of the
-    // same bytes. catalog.json goes every time.
+    // same bytes. The phone app and catalog.json go every time.
     [Fact]
-    public async Task CopyAsync_NasHasThemAll_SendsOnlyTheCatalog()
+    public async Task CopyAsync_NasHasThemAll_SendsOnlyTheAppAndTheCatalog()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var rewind = new TempRewind();
@@ -99,8 +113,50 @@ public sealed class NasCopierTests
         var copy = await CopierFor(rewind, nas, log).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 0, 0), copy);
-        Assert.Equal(OnlyTheCatalog, nas.Calls);
+        Assert.Equal(OnlyTheAppAndTheCatalog, nas.Calls);
         Assert.Equal([LogLevel.Information], log.Entries.Select(entry => entry.Level));
+    }
+
+    // An edit can leave a file as long as it was, and a new stamp always leaves sw.js so. Both nights' files are the same
+    // lengths here, and the NAS still has the new version after the second (ADR-0024).
+    [Fact]
+    public async Task CopyAsync_NewVersionOfTheSameLengths_ReplacesTheOldOne()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await FillAsync(rewind, ct);
+        var nas = NasWithPlainPictures();
+        var copier = CopierFor(rewind, nas);
+        await copier.CopyAsync(ct);
+        await PutAppAsync(rewind, version: 2, ct);
+
+        await copier.CopyAsync(ct);
+
+        Assert.Equal(UpToDate(rewind), nas.Files);
+    }
+
+    // GEN-7: an app that isn't there, or has lost its sw.js, holds up nothing else. None of it goes, since part of an app
+    // would only spoil the one on the NAS.
+    [Theory]
+    [InlineData("phone")]
+    [InlineData("phone/sw.js")]
+    public async Task CopyAsync_NoWholeApp_SendsTheRestAndWarnsOnce(string missing)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await FillAsync(rewind, ct);
+        Directory.Move(OnRegister(rewind, missing), OnRegister(rewind, $"{missing}.old")); // it moves a file too
+        var nas = NasWithPlainPictures();
+        var log = new ListLogger<NasCopier>();
+
+        var copy = await CopierFor(rewind, nas, log).CopyAsync(ct);
+
+        Assert.Equal(new(NasCopyStatus.Copied, 2, 2), copy);
+        Assert.Equal([.. EveryCall[..7], .. EveryCall[10..]], nas.Calls);
+        var warning = Assert.Single(log.Entries, entry => entry.Level >= LogLevel.Warning);
+        Assert.Equal(
+            (LogLevel.Warning, $"The phone app isn't in {OnRegister(rewind, "phone")}, or its sw.js isn't, so none of it goes to the NAS, which keeps the app it has; a new build of Rewind puts it back there"),
+            (warning.Level, warning.Message));
     }
 
     // Such as the empty file that a power cut soon after a put can leave on the NAS. Ours are whole, so there's nothing for
@@ -126,8 +182,8 @@ public sealed class NasCopierTests
     }
 
     // Neither a backup nor the picture under a name ever changes, so here it's ours that have lost a byte, as on a failing
-    // disk. The NAS's may be the last good ones, so they stay, and the log has one warning for each (ADR-0022). catalog.json
-    // does change, so it goes whatever its length.
+    // disk. The NAS's may be the last good ones, so they stay, and the log has one warning for each (ADR-0022). The phone
+    // app and catalog.json do change, so they go whatever their length.
     [Fact]
     public async Task CopyAsync_LongerFilesOnTheNas_AreLeftAloneWithAWarningForEach()
     {
@@ -144,7 +200,7 @@ public sealed class NasCopierTests
         var copy = await CopierFor(rewind, nas, log).CopyAsync(ct);
 
         Assert.Equal(new(NasCopyStatus.Copied, 0, 0), copy);
-        Assert.Equal(OnlyTheCatalog, nas.Calls);
+        Assert.Equal(OnlyTheAppAndTheCatalog, nas.Calls);
         Assert.Equal(
             [ShorterHere(Tonight, 7, 8), ShorterHere(LastWeek, 8, 9), ShorterHere(Halloween, 6, 7), ShorterHere(Jaws, 5, 6)],
             log.Entries.Where(entry => entry.Level >= LogLevel.Warning).Select(entry => (entry.Level, entry.Message)));
@@ -170,13 +226,13 @@ public sealed class NasCopierTests
         await CopierFor(rewind, nas).CopyAsync(ct);
 
         // The calls, and not what's there at the end: a picture that catalog.json doesn't name would be gone again by then.
-        Assert.Equal([.. EveryCall[..9], "dispose"], nas.Calls);
+        Assert.Equal([.. EveryCall[..12], "dispose"], nas.Calls);
     }
 
     // ADR-0019's leftovers all go from catalog/thumbs: a plain picture, a replaced one, a retired movie's, one with the
     // right name in other capitals, and two that were cut short. The put of Jaws turns one of those into the finished file,
     // so a list from before the puts would have the NAS asked for a file that's gone. Nothing else is touched: a backup
-    // the register no longer keeps, one cut short, the phone app beside catalog.json, and a folder in catalog/thumbs.
+    // the register no longer keeps, one cut short, a file that has left the phone app, and a folder in catalog/thumbs.
     [Fact]
     public async Task CopyAsync_MoreOnTheNas_DeletesOnlyThumbnailsTheCatalogDoesntName()
     {
@@ -187,7 +243,7 @@ public sealed class NasCopierTests
         [
             "backups/rewind-2026-01-02-2100.db",
             "backups/rewind-2026-01-09-2100.db.partial",
-            "catalog/index.html",
+            "catalog/old-app.js",
             "catalog/thumbs/kept/948.jpg",
         ];
         string[] leftovers =
@@ -227,7 +283,7 @@ public sealed class NasCopierTests
         Assert.Equal(new(NasCopyStatus.Copied, 1, 2), copy);
         Assert.Equal(
             [
-                (LogLevel.Information, "Copied to the NAS: backups 1, thumbnails 2, and catalog.json", (Exception?)null),
+                (LogLevel.Information, "Copied to the NAS: backups 1, thumbnails 2, phone app files 3, and catalog.json", (Exception?)null),
                 (LogLevel.Information, "Deleted the thumbnail 578.jpg from the NAS, since catalog.json doesn't name it", null),
                 (LogLevel.Information, "Deleted the thumbnail 948.jpg from the NAS, since catalog.json doesn't name it", null),
             ],
@@ -244,7 +300,10 @@ public sealed class NasCopierTests
     [InlineData(4, 2, 0)] // listing its thumbnails
     [InlineData(5, 2, 0)] // the first one
     [InlineData(6, 2, 1)] // the second
-    [InlineData(7, 2, 2)] // catalog.json
+    [InlineData(7, 2, 2)] // the phone app's index.html
+    [InlineData(8, 2, 2)] // its tmdb-logo.svg
+    [InlineData(9, 2, 2)] // its sw.js
+    [InlineData(10, 2, 2)] // catalog.json
     public async Task CopyAsync_NasFailsBeforeTheCatalogIsUp_StopsThereAndWarnsOnce(int failsAt, int backups, int thumbs)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -267,9 +326,9 @@ public sealed class NasCopierTests
     // Once catalog.json is up the copy is done, so a delete that fails doesn't undo it. The rest wait for the next copy, and
     // the log says that only the ones that went did.
     [Theory]
-    [InlineData(8, 0)] // listing the thumbnails again
-    [InlineData(9, 0)] // the first delete
-    [InlineData(10, 1)] // the second
+    [InlineData(11, 0)] // listing the thumbnails again
+    [InlineData(12, 0)] // the first delete
+    [InlineData(13, 1)] // the second
     public async Task CopyAsync_DeleteFails_IsStillCopiedAndWarnsOnce(int failsAt, int deleted)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -303,7 +362,7 @@ public sealed class NasCopierTests
         Assert.Empty(nas.Calls);
     }
 
-    // NET-7: cancelled as each call ends, up to the last thumbnail's, so the next one is the first that can hear it.
+    // NET-7: cancelled as each call ends, up to sw.js's, so the next one is the first that can hear it.
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -312,6 +371,9 @@ public sealed class NasCopierTests
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
     public async Task CopyAsync_CancelledBeforeTheCatalogIsUp_ThrowsAndLogsNothing(int after)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -330,10 +392,10 @@ public sealed class NasCopierTests
     // NET-7: from the moment catalog.json's put ends, nothing hears a cancel. Every leftover still goes, and the answer
     // comes back.
     [Theory]
-    [InlineData(7)]
-    [InlineData(8)]
-    [InlineData(9)]
     [InlineData(10)]
+    [InlineData(11)]
+    [InlineData(12)]
+    [InlineData(13)]
     public async Task CopyAsync_CancelledOnceTheCatalogIsUp_StillDeletesAndAnswers(int after)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -455,10 +517,28 @@ public sealed class NasCopierTests
         Assert.Equal([.. EveryCall[..6], "dispose"], nas.Calls);
     }
 
+    // The same for one of the phone app's, here the first by name. Another program has had it open since it was made, as
+    // with the backup above.
+    [Fact]
+    public async Task CopyAsync_AppFileTheRegisterCantRead_ThrowsAndSendsNoCatalog()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var rewind = new TempRewind();
+        await FillAsync(rewind, ct);
+        var nas = NasWithPlainPictures();
+        var log = new ListLogger<NasCopier>();
+        await using var held = new FileStream(OnRegister(rewind, "phone/98.css"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+
+        await Assert.ThrowsAnyAsync<IOException>(() => CopierFor(rewind, nas, log).CopyAsync(ct));
+
+        Assert.Equal([.. EveryCall[..7], "dispose"], nas.Calls);
+        Assert.Empty(log.Entries);
+    }
+
     // Two movie nights, with the backups and the catalog that Close Out makes, on a real SFTP server. It starts as Build
     // Plan 7.1 left our NAS, with a catalog put there by hand and plain pictures, and with a put of Jaws that was cut
-    // short. By the second night Jaws has a new picture, and Halloween's case is retired. Each time, the NAS ends up with
-    // just what the register has, and nothing has gone wrong on the way.
+    // short. By the second night Jaws has a new picture, Halloween's case is retired, and the phone app has a new version.
+    // Each time, the NAS ends up with just what the register has, and nothing has gone wrong on the way.
     [Fact]
     public async Task CopyAsync_TwoNightsOnARealServer_LeavesItWithWhatTheRegisterHas()
     {
@@ -480,6 +560,7 @@ public sealed class NasCopierTests
 
         await PutAsync(rewind, "data/thumbs/578.jpg", [0xFF, 0xD8, 0xFF, 0xE0, 0x05, 0x78], ct);
         await PutAsync(rewind, "data/thumbs/948.jpg", [0xFF, 0xD8, 0xFF, 0xE0, 0x09, 0x48], ct);
+        await PutAppAsync(rewind, version: 1, ct);
         var catalog = CatalogFor(rewind, rewind.DbFactory);
         var log = new ListLogger<NasCopier>();
         var copier = CopierFor(rewind, RealNas(rewind, nas.Settings), log, catalog);
@@ -491,6 +572,7 @@ public sealed class NasCopierTests
 
         rewind.Time.Advance(TimeSpan.FromDays(7));
         await PutAsync(rewind, "data/thumbs/578.jpg", [0xFF, 0xD8, 0xFF, 0xE0, 0x05, 0x79], ct);
+        await PutAppAsync(rewind, version: 2, ct);
         await using (var db = rewind.OpenDb())
         {
             await db.Cases.Where(c => c.StoreLabel == "RV-00002").ExecuteUpdateAsync(set => set.SetProperty(c => c.Status, CaseStatus.Retired), ct);
@@ -525,6 +607,7 @@ public sealed class NasCopierTests
         await PutAsync(rewind, $"backups/{Tonight}", Bytes(4, Length), ct);
         await PutAsync(rewind, $"outbox/thumbs/{Halloween}", pictures[Halloween], ct);
         await PutAsync(rewind, $"outbox/thumbs/{Jaws}", pictures[Jaws], ct);
+        await PutAppAsync(rewind, version: 1, ct);
         await File.WriteAllTextAsync(OnRegister(rewind, "outbox/catalog.json"), Catalog.Replace("Home Movies", new string('x', Length), StringComparison.Ordinal), ct);
         var port = nas.Settings.Port;
         using var cable = new NasCable(nas.Settings);
@@ -542,8 +625,8 @@ public sealed class NasCopierTests
         Assert.Equal(UpToDate(rewind), FilesUnder(nas.Files));
     }
 
-    // Our own files as Close Out leaves them, with two backups and what Catalog names. The bytes are stand-ins, since the
-    // copy opens none of them, and each has a length of its own.
+    // Our own files as Close Out leaves them, with two backups and what Catalog names, and the phone app. The bytes are
+    // stand-ins, since the copy opens none of them, and each has a length of its own.
     private static async Task FillAsync(TempRewind rewind, CancellationToken cancellationToken)
     {
         await PutAsync(rewind, $"backups/{LastWeek}", [0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x16, 0x16], cancellationToken);
@@ -551,6 +634,16 @@ public sealed class NasCopierTests
         await PutAsync(rewind, $"outbox/thumbs/{Halloween}", [0xFF, 0xD8, 0xFF, 0xE0, 0x09, 0x48], cancellationToken);
         await PutAsync(rewind, $"outbox/thumbs/{Jaws}", [0xFF, 0xD8, 0xFF, 0xE0, 0x05], cancellationToken);
         await File.WriteAllTextAsync(OnRegister(rewind, "outbox/catalog.json"), Catalog, cancellationToken);
+        await PutAppAsync(rewind, version: 1, cancellationToken);
+    }
+
+    // The phone app, in a folder of the test's own. By name, its sw.js isn't the last of these. Every version's files are
+    // as long as the last one's.
+    private static async Task PutAppAsync(TempRewind rewind, byte version, CancellationToken cancellationToken)
+    {
+        await PutAsync(rewind, "phone/index.html", [0x3C, 0x68, 0x74, version], cancellationToken);
+        await PutAsync(rewind, "phone/sw.js", [0x2F, 0x2F, version], cancellationToken);
+        await PutAsync(rewind, "phone/tmdb-logo.svg", [0x3C, version], cancellationToken);
     }
 
     // A file under the root folder, such as outbox/thumbs/948.jpg.
@@ -563,10 +656,11 @@ public sealed class NasCopierTests
 
     private static string OnRegister(TempRewind rewind, string path) => Path.Combine([rewind.Paths.Root, .. path.Split('/')]);
 
-    // What's on a NAS that has just what it should: our backups in backups, and our outbox in catalog.
+    // What's on a NAS that has just what it should: our backups in backups, and our outbox and the phone app in catalog.
     private static SortedDictionary<string, byte[]> UpToDate(TempRewind rewind) =>
         new(FilesUnder(OnRegister(rewind, "backups"), "backups/")
             .Concat(FilesUnder(OnRegister(rewind, "outbox"), "catalog/"))
+            .Concat(FilesUnder(OnRegister(rewind, "phone"), "catalog/"))
             .ToDictionary(), StringComparer.Ordinal);
 
     // The bytes of each file in a folder and below it, by its path from there, with something in front.
@@ -610,6 +704,7 @@ public sealed class NasCopierTests
         new(
             rewind.Backups,
             catalog ?? CatalogFor(rewind, new NoDatabase("The copy to the NAS")),
+            new PhoneApp(OnRegister(rewind, "phone")),
             nas,
             Options.Create(rewind.Paths),
             logger ?? NullLogger<NasCopier>.Instance);

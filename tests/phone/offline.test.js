@@ -8,6 +8,9 @@ import {
   titles, untilSaved, version, visitOnce,
 } from './setup.js';
 
+// What a new version of app.js ends with, which tells it from the old one.
+const newTitle = `\ndocument.title = 'The new version';\n`;
+
 describeApp('offline', setUp => {
   // The step's "Done when", for each way a NAS can be out of reach.
   for (const [way, loseTheNas] of [
@@ -77,7 +80,7 @@ describeApp('offline', setUp => {
     const { nas, phone } = await setUp(t, [{ title: 'Jaws' }]);
     await visitOnce(phone, nas);
     const old = await nas.stamp();
-    await nas.updateApp('app.js', text => `${text}\ndocument.title = 'The new version';\n`);
+    await nas.updateApp('app.js', text => text + newTitle);
 
     const app = await phone.open(nas.address, { before: neverGetRoundToTheWorker });
 
@@ -89,7 +92,7 @@ describeApp('offline', setUp => {
   test('Open_AfterTheOneThatFoundANewVersion_RunsIt', async t => {
     const { nas, phone } = await setUp(t, [{ title: 'Jaws' }]);
     await visitOnce(phone, nas);
-    await nas.updateApp('app.js', text => `${text}\ndocument.title = 'The new version';\n`);
+    await nas.updateApp('app.js', text => text + newTitle);
     const finder = await phone.open(nas.address);
     await finder.until('only the new version is saved', isTheOnlyVersion, await nas.stamp());
     await closeLongAgo(finder);
@@ -100,6 +103,60 @@ describeApp('offline', setUp => {
     await app.until('the new version runs', () => document.title === 'The new version');
     assert.equal(await app.until('the version', version), `Version ${await nas.stamp()}`);
     assert.deepEqual(await titles(app), ['Jaws']);
+  });
+
+  // On the NAS, a power cut can leave one of a new version's files empty, or as it was before. Once saved, it would stay
+  // on the phone for good (ADR-0024).
+  for (const [spoiled, spoil] of [
+    ['AnEmptyFile', () => ''],
+    ['AnOldFile', text => text.replace(newTitle, '')],
+  ]) {
+    test(`Open_AfterANewVersionWith${spoiled}_RunsTheOldOne`, async t => {
+      const { nas, phone } = await setUp(t, [{ title: 'Jaws' }]);
+      await visitOnce(phone, nas);
+      const old = await nas.stamp();
+      await nas.updateApp('app.js', text => text + newTitle);
+      await nas.changeApp('app.js', spoil);
+      await openLookAndClose(phone, nas);
+      nas.unplug();
+
+      const app = await phone.open(nas.address);
+
+      await app.until('the list', hasRows);
+      assert.equal(await app.until('the version', version), `Version ${old}`);
+      assert.deepEqual(await app.run(savedVersions), [old]);
+    });
+
+    test(`Open_TheSecondTimeAfter${spoiled}IsMended_RunsTheNewVersion`, async t => {
+      const { nas, phone } = await setUp(t, [{ title: 'Jaws' }]);
+      await visitOnce(phone, nas);
+      await nas.updateApp('app.js', text => text + newTitle);
+      const whole = await nas.changeApp('app.js', spoil);
+      await openLookAndClose(phone, nas);
+      await nas.changeApp('app.js', () => whole);
+      await openLookAndClose(phone, nas);
+
+      const app = await phone.open(nas.address);
+
+      await app.until('the new version runs', () => document.title === 'The new version');
+      assert.equal(await app.until('the version', version), `Version ${await nas.stamp()}`);
+    });
+  }
+
+  // A Close Out that stopped partway left the new app.js there, and the old sw.js. The next one brings the new sw.js.
+  test('FirstVisit_ToHalfANewVersion_SavesNothingUntilItsWhole', async t => {
+    const { nas, phone } = await setUp(t, [{ title: 'Jaws' }]);
+    await nas.changeApp('app.js', text => text + newTitle);
+    const first = await phone.open(nas.address);
+    await first.run(lookForANewVersion);
+    const savedAtFirst = await first.run(savedVersions);
+    await first.close();
+    await nas.updateApp('app.js', text => text);
+
+    const next = await phone.open(nas.address);
+
+    await next.until('the app itself is saved', version);
+    assert.deepEqual([savedAtFirst, await next.run(savedVersions)], [[], [await nas.stamp()]]);
   });
 
   // The browser looks for a new version only as the app opens, and this one was open already.
@@ -133,7 +190,33 @@ async function closeLongAgo(app) {
   await app.close();
 }
 
+async function openLookAndClose(phone, nas) {
+  const app = await phone.open(nas.address);
+  await app.run(lookForANewVersion);
+  await closeLongAgo(app);
+}
+
 // These run in the page.
+
+// Has the browser look for a new version, and waits until it has saved the one it found, or given it up. It does both by
+// itself as the app opens, but then nothing says when it's done.
+async function lookForANewVersion() {
+  const registration = await navigator.serviceWorker.register('sw.js');
+  if (registration.active !== null) {
+    await registration.update(); // on a first visit, registering it has looked already
+  }
+
+  const found = registration.installing;
+  while (found !== null && found.state !== 'activated' && found.state !== 'redundant') {
+    await new Promise(changed => { found.addEventListener('statechange', changed, { once: true }); });
+  }
+}
+
+// The stamp of each version of the app this phone has saved.
+async function savedVersions() {
+  const prefix = 'rewind-app-';
+  return (await caches.keys()).filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
+}
 
 function neverGetRoundToTheWorker() {
   const never = new Promise(() => {});

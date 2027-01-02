@@ -34,6 +34,13 @@
     <None Update="Sounds\*.wav" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The phone app. Every build and publish copies it to a phone folder next to
+       Rewind.Register.exe, and Close Out sends it to the NAS from there (ADR-0024). package.json
+       stays behind: it only tells Node that the files are modules. -->
+  <ItemGroup>
+    <None Include="..\..\phone\*" Exclude="..\..\phone\package.json" Link="phone\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Settings that rarely change, such as the scanner's USB IDs (NET-11), sit next to
        Rewind.Register.exe, where the host reads them. -->
   <ItemGroup>

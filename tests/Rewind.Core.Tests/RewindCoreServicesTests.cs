@@ -337,6 +337,22 @@ public sealed class RewindCoreServicesTests
         Assert.Same(provider.GetRequiredService<NasCopier>(), provider.GetRequiredService<NasCopier>());
     }
 
+    // The copy to the NAS injects it. Every build and publish puts the phone app beside the exe, wherever Rewind's own
+    // folder is (ADR-0024). From anywhere else it would never go, and only the log would say so.
+    [Fact]
+    public async Task AddRewindCore_AnyHost_FindsThePhoneAppBesideTheExe()
+    {
+        // A full path on Linux too, as for the label sheets above.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRewindCore(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{RewindPaths.SectionName}:Root"] = Path.GetTempPath() })
+            .Build());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(Path.Combine(AppContext.BaseDirectory, "phone"), provider.GetRequiredService<PhoneApp>().Folder);
+    }
+
     // The status bar injects it, and hears of each copy from it, so it has to be the one Close Out records them with: a
     // second one would never raise a thing. Making it reads no file.
     [Fact]

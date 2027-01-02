@@ -18,9 +18,9 @@
    it again is pressing Print the menu again. Members keeps the family's members, Prices the rental price
    and the late fee, and Snacks the concession bar's snacks and drinks (Build Plan 3.1). Shelves keeps the
    seasonal shelves (Build Plan 4.2). Under the tabs, Close Out Register closes the night, backs up, writes
-   the phone catalog, copies the backups to the backup drive, and copies them and the catalog to the NAS,
-   then shows a checklist of what that came to (Build Plan 3.5 and 7.2, ADR-0013), and Shut Down closes
-   Rewind. *@
+   the phone catalog, copies the backups to the backup drive, and copies them, the phone app and the catalog
+   to the NAS, then shows a checklist of what that came to (Build Plan 3.5, 7.2 and 7.3, ADR-0013), and Shut
+   Down closes Rewind. *@
 @if (_sheet is { } sheet)
 {
     @* tabindex="-1": a click on the sheet keeps the keyboard here, so Esc still works. *@
@@ -407,8 +407,8 @@ else
         : "The concession menu. Didn't print, or jammed? Press Done, then Print the menu again.";
 
     // ARCH-5: one call to Core, which closes the night, backs up, writes the phone catalog, copies the backups to
-    // the backup drive, and copies them and the catalog to the NAS (ADR-0013), then the checklist of what that
-    // came to. Close Out doesn't shut Rewind down: the clerk presses Shut Down next.
+    // the backup drive, and copies them, the phone app and the catalog to the NAS (ADR-0013), then the checklist
+    // of what that came to. Close Out doesn't shut Rewind down: the clerk presses Shut Down next.
     private async Task CloseOutAsync()
     {
         if (Busy)

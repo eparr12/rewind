@@ -159,7 +159,7 @@ Last, watch a movie twice. At Checkout (F1), scan `MEM-001` and `RV-00043`, type
 
 ## Close Out
 
-At closing, the clerk presses **Close Out Register** on the Store Manager screen (F5), then Enter for OK. Rewind closes the movie night, backs up the database, writes the phone catalog to the outbox and copies the backups to the backup drive. Once [the NAS](#the-nas) is set up, it copies the backups and the catalog there too. Then it shows a checklist of what that came to ([ADR-0013](docs/adr/0013-close-out-needs-no-open-night-and-its-files-are-its-record.md)). It asks first, since a Close Out by mistake ends the night early, and the next member card opens another, where each member draws a late-fee card again. While it runs, the screen says **Closing out the register...** and its buttons are off, Shut Down included, so nobody shuts Rewind down before the backup is made. Close Out doesn't shut Rewind down: Shut Down is the next button. The [TMDB refresh](#tmdb) starts in the background once Close Out is done. It has no line on the checklist, and it's fine to press Shut Down while it runs: Rewind closes at once, and the next start does the rest.
+At closing, the clerk presses **Close Out Register** on the Store Manager screen (F5), then Enter for OK. Rewind closes the movie night, backs up the database, writes the phone catalog to the outbox and copies the backups to the backup drive. Once [the NAS](#the-nas) is set up, it copies the backups, [the phone app](#the-phone-app) and the catalog there too. Then it shows a checklist of what that came to ([ADR-0013](docs/adr/0013-close-out-needs-no-open-night-and-its-files-are-its-record.md)). It asks first, since a Close Out by mistake ends the night early, and the next member card opens another, where each member draws a late-fee card again. While it runs, the screen says **Closing out the register...** and its buttons are off, Shut Down included, so nobody shuts Rewind down before the backup is made. Close Out doesn't shut Rewind down: Shut Down is the next button. The [TMDB refresh](#tmdb) starts in the background once Close Out is done. It has no line on the checklist, and it's fine to press Shut Down while it runs: Rewind closes at once, and the next start does the rest.
 
 The checklist has a line for each step, in order:
 
@@ -218,9 +218,10 @@ Once our NAS is set up, each Close Out sends it whatever it's missing, over SFTP
 
 1. Each backup the NAS doesn't have, newest first, into its `backups` folder.
 2. Each thumbnail that `catalog.json` names and the NAS doesn't have, into `catalog/thumbs`.
-3. `catalog.json` itself, every time, into `catalog`. It goes last, so a phone never reads one that names a picture the NAS doesn't have.
+3. [The phone app](#the-phone-app), all of it every time, into `catalog`, with `sw.js` last of its files ([ADR-0024](docs/adr/0024-close-out-puts-the-phone-app-on-the-nas.md)). A phone looks for a new version only by whether `sw.js` has changed, so by then the rest of it is there.
+4. `catalog.json` itself, every time, into `catalog`. It goes last, so a phone never reads one that names a picture the NAS doesn't have, and one in a new format comes after the app that knows it.
 
-Then it deletes every file in the NAS's `catalog/thumbs` that `catalog.json` doesn't name, so don't keep anything of your own in that folder. It deletes nothing else there, apart from the start of a file that the NAS refused partway: the NAS keeps every backup.
+Then it deletes every file in the NAS's `catalog/thumbs` that `catalog.json` doesn't name, so don't keep anything of your own in that folder. It deletes nothing else there, apart from the start of a file that the NAS refused partway: the NAS keeps every backup, and any file that has left the phone app.
 
 To set it up, get the NAS ready first, as Build Plan 7.1 says. Then the register needs its private key for the NAS, with no passphrase, in `C:\Rewind\keys\nas`, and the NAS's settings in `C:\Rewind\keys\secrets.json`, beside [TMDB's token](#tmdb):
 
@@ -258,7 +259,7 @@ A NAS that's off holds the checklist up for 5 seconds, and one that goes silent 
 
 The status bar shows the day of the last copy that put everything on the NAS, such as **Last NAS copy: Fri, Oct 23**. That's dark red once it's more than 14 days ago, and so is **No NAS copy yet** ([ADR-0021](docs/adr/0021-the-last-nas-copys-time-is-a-file-in-the-outbox.md)). The register keeps the time in `C:\Rewind\outbox\last-nas-copy.txt`, which never goes to the NAS.
 
-Rewind reads no file back from the NAS. One that has the right name and is no shorter than the register's counts as there. So to mend one with the wrong bytes, delete it on the NAS, and the next copy sends it again, as long as the register still has it. When the register's is the shorter one, the log has the same warning as for the backup drive, for a thumbnail too: see [If a backup and its copy differ](#if-a-backup-and-its-copy-differ).
+Rewind reads no file back from the NAS. A backup or a thumbnail that has the right name and is no shorter than the register's counts as there. So to mend one with the wrong bytes, delete it on the NAS, and the next copy sends it again, as long as the register still has it. The phone app's files and `catalog.json` go every time, so the next copy mends those by itself. When the register's is the shorter one, the log has the same warning as for the backup drive, for a thumbnail too: see [If a backup and its copy differ](#if-a-backup-and-its-copy-differ).
 
 Only `C:\Rewind` copies to the store's NAS. In any other folder, `Host` has to be this PC, as `127.0.0.1`, `::1` or `localhost`, or Rewind doesn't start. So a test never puts its catalog on the family's phones, even with a copy of the store's `secrets.json`.
 
@@ -344,11 +345,18 @@ The phone app answers "Do we own it?" in a thrift store with no signal. It's a w
 - **The search** finds a title by any part of its words, in any order, whatever the capitals, accents and punctuation. Words can be run together, all of them or some: `starwars hope` finds Star Wars: A New Hope. It reads & as "and". II to X are numbers too, and so are "one" to "thirteen": `rocky 2` finds Rocky II, and `oceans 11` finds Ocean's Eleven.
 - **It opens on what the phone has saved,** so it needs no signal. Then it asks the NAS for a newer catalog, and saves that with its pictures. It asks again whenever it comes back into view or the phone comes back online. That takes Tailscale on the phone, at home too. With no answer within 15 seconds, the phone keeps what it has. [ADR-0023](docs/adr/0023-the-phone-app-opens-on-what-it-has-saved.md) has the reasons.
 - **The date at the bottom is the day of the Close Out that wrote the catalog,** not the day the phone last asked for it. A movie shelved after that isn't in it.
-- **A new version of the app shows the second time a phone opens it.** The first time, the phone runs the version it has and saves the new one. The version is in the box that the ? opens, so two phones can be compared.
+- **Close Out puts the app on the NAS.** Every build of Rewind has it in a `phone` folder beside `Rewind.Register.exe`, and each Close Out sends all of it to [the NAS](#the-nas), with the catalog. With no app in that folder, the rest goes all the same, and the log has a warning. [ADR-0024](docs/adr/0024-close-out-puts-the-phone-app-on-the-nas.md) has the reasons.
+- **A change to the app reaches a phone once the register has it and has closed out,** at the second opening after that. At the first, the phone runs the version it has and saves the new one. It saves only a whole one, and otherwise tries again at the next opening. The version is in the box that the ? opens, so two phones can be compared.
 
 It needs iOS 16 or later, or Chrome 108 or later on Android. On an iPhone, it has to be on the Home Screen: after seven days of use without a visit, Safari deletes what a web page has saved, but never what an app on the Home Screen has ([WebKit's policy](https://webkit.org/tracking-prevention/)).
 
-Nothing puts the app on the NAS yet. That's for the pull request that has Close Out send it.
+### Put it on a phone
+
+The NAS has the app once it's set up and the register has closed out. On the phone, with Tailscale on:
+
+1. Open the catalog's address in Chrome, or in Safari on an iPhone. `tailscale serve status` on the NAS shows it.
+2. Add the page to the Home Screen: **Share**, then **Add to Home Screen** in Safari, or **Add to Home screen** in Chrome's menu.
+3. Open it once from its icon while the phone is still connected. On an iPhone, an app on the Home Screen doesn't share Safari's storage, so the visit in Safari doesn't count. Once the box that the ? opens shows a version, the app is on the phone.
 
 ### Try it
 
@@ -373,14 +381,15 @@ On a phone, with Tailscale on both:
    tailscale serve --bg --https=8444 http://127.0.0.1:8090
    ```
 
-2. Open the address it prints on the phone, and add the page to the Home Screen: **Share**, then **Add to Home Screen** in Safari, or **Add to Home screen** in Chrome's menu.
-3. Open it once from its icon while the phone is still connected. On an iPhone, an app on the Home Screen doesn't share Safari's storage, so the visit in Safari doesn't count.
-4. Turn on airplane mode, swipe the app away, and open it from its icon again. It opens and searches.
-5. Afterwards, delete the app from the phone and stop passing it on: `tailscale serve --https=8444 off`.
+2. [Put the app on the phone](#put-it-on-a-phone), from the address that command prints.
+3. Turn on airplane mode, swipe the app away, and open it from its icon again. It opens and searches.
+4. Afterwards, delete the app from the phone and stop passing it on: `tailscale serve --https=8444 off`.
 
 ### Change it
 
-There's no build step: the files in `phone` are what the phone gets. After changing any of them, run [the phone app's tests](#test). One fails, and says which stamp to put in `phone/sw.js`. A phone looks for a new version only by whether `sw.js` has changed, so without the new stamp it would never get the change. A new file goes in `phone` itself, not in a folder, and into the list in `sw.js`.
+The files in `phone` are what the phone gets: a build of Rewind only copies them. After changing any of them, run [the phone app's tests](#test). One fails, and says which stamp to put in `phone/sw.js`. A phone looks for a new version only by whether `sw.js` has changed, and saves one only when its files make the stamp. So without the new stamp, a phone that has the app would never get the change, and a new one couldn't save the app at all. A new file goes in `phone` itself, not in a folder, and into the list in `sw.js`.
+
+The change goes out with the register's next build or release, at its first Close Out.
 
 ## Screen size
 
@@ -409,7 +418,7 @@ dotnet test
 dotnet format --verify-no-changes
 ```
 
-`dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks the JavaScript files with Node, runs the phone app's tests, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one. When a tag is pushed, it first checks that the tag matches Rewind's version. [ci.yml](.github/workflows/ci.yml) has those commands.
+`dotnet test` runs the Core tests (xUnit, over real SQLite files in a temporary folder) and the screen tests (bUnit). CI runs both commands on every push, with the tests on Release. It also builds Debug, whose `#if DEBUG` code nothing else compiles there, builds and runs the firmware parser's C tests with gcc, checks the JavaScript files with Node, checks that the phone app in the build is the one in the repo, runs its tests, and checks that `tools/docx-text.sh` reads the Word files in `docs/` and fails on a file that isn't one. When a tag is pushed, it first checks that the tag matches Rewind's version. [ci.yml](.github/workflows/ci.yml) has those commands.
 
 [The phone app](#the-phone-app) has tests of its own, on Node's test runner:
 
@@ -520,6 +529,8 @@ The register only ever runs a tagged build (GIT-7).
 7. On the register, shut Rewind down (F5, then Shut Down, then OK). Rename its program folder, the one Task Scheduler starts `Rewind.Register.exe` from, to keep the old version, unzip the release into a new folder with the original name, and start Rewind. If the release adds a migration, Rewind backs up the database before applying it.
 
 The zip includes `appsettings.json`, so a setting changed by hand on the register is lost unless the repo has it too.
+
+It includes [the phone app](#the-phone-app) too, and the first Close Out after the release puts that on the NAS. So when the register goes back to its old version, its next Close Out puts the older app back.
 
 ## Restore a backup
 

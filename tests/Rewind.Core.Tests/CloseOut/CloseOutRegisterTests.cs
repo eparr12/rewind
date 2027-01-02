@@ -386,7 +386,7 @@ public sealed class CloseOutRegisterTests
 
         Assert.Equal((new NasCopy(NasCopyStatus.Copied, 1, 0), new NasCopyAge(Now(rewind), IsLate: false)), (report.NasCopy, report.LastNasCopy));
         Assert.True(report.EverythingWorked);
-        Assert.Equal([$"backups/{Tonight}", "catalog/catalog.json"], nas.Files.Keys);
+        Assert.Equal([$"backups/{Tonight}", "catalog/catalog.json", "catalog/sw.js"], nas.Files.Keys);
         Assert.Equal("2026-10-24T02:15:00Z", await File.ReadAllTextAsync(LastNasCopyFile(rewind), ct));
         Assert.Empty(logs.WarningsAndUp());
     }
@@ -587,7 +587,7 @@ public sealed class CloseOutRegisterTests
             (step == "backup", step == "catalog", step == "drive"),
             (report.Backup is null, report.CatalogMovies is null, report.Copy?.Status == DriveCopyStatus.Unwritable));
         Assert.Equal((new NasCopy(NasCopyStatus.Copied, backups, 0), Now(rewind)), (report.NasCopy, report.LastNasCopy?.DoneAt));
-        Assert.Equal(RegisterBackups(rewind).Select(backup => $"backups/{backup}").Append("catalog/catalog.json"), nas.Files.Keys);
+        Assert.Equal([.. RegisterBackups(rewind).Select(backup => $"backups/{backup}"), "catalog/catalog.json", "catalog/sw.js"], nas.Files.Keys);
         Assert.Equal(await File.ReadAllBytesAsync(catalog, ct), nas.Files["catalog/catalog.json"]);
     }
 
@@ -907,7 +907,7 @@ public sealed class CloseOutRegisterTests
     // The Close Out for the test's root folder, over the real business days, backups, phone catalog and copies, given the
     // test's clock and drives (TEST-4, TEST-5), or a stand-in wrapping those drives. The test's contexts stand in for
     // the database's when it gives some, and its own logger for Close Out's lines. No NAS is set up unless the test gives
-    // one, and then the settings name it by an address that no machine has.
+    // one, and then the settings name it by an address that no machine has. The phone app that goes there is a sw.js alone.
     private static CloseOutRegister CloseOutFor(
         TempRewind rewind,
         IDbContextFactory<RewindDb>? dbFactory = null,
@@ -923,12 +923,14 @@ public sealed class CloseOutRegisterTests
         var catalog = new PhoneCatalog(db, options, rewind.Time, log.Catalog);
         nas ??= new FakeNas { Status = NasStatus.NotSetUp };
         var settings = nas is FakeNas { Status: NasStatus.NotSetUp } ? new NasOptions() : new NasOptions { Host = "192.0.2.10" };
+        var app = Directory.CreateDirectory(Path.Combine(rewind.Paths.Root, "phone")).FullName;
+        File.WriteAllText(Path.Combine(app, "sw.js"), "const stamp = '430ca56e';");
         return new(
             rewind.Days(db, log.Night),
             backups,
             catalog,
             new BackupDrive(backups, drives ?? rewind.Drives, options, log.Copy),
-            new NasCopier(backups, catalog, nas, options, log.NasCopy),
+            new NasCopier(backups, catalog, new PhoneApp(app), nas, options, log.NasCopy),
             new LastNasCopy(Options.Create(settings), options, rewind.Time, log.LastNasCopy),
             logger ?? log.CloseOut);
     }
